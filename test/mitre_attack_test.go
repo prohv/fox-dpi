@@ -90,7 +90,7 @@ func Test_MITRE_T1071_Cloud_Metadata_SSRF(t *testing.T) {
 	}
 
 	if !foundSSRFAlert {
-		t.Logf("LIMITATION DISCOVERED (MITRE T1552.005): Traffic to Cloud Metadata Service (169.254.169.254) was parsed, but no CLOUD_METADATA_SSRF alert fired.")
+		t.Fatalf("expected CLOUD_METADATA_SSRF alert for 169.254.169.254, but none fired")
 	}
 }
 
@@ -106,25 +106,26 @@ func Test_MITRE_T1571_Non_TLS_SSH_On_Port443(t *testing.T) {
 	sshBanner := []byte("SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.1\r\n")
 	pkt := serializeTCPWithSeq(sshServerIP, clientIP, 443, 53000, 1000, true, false, sshBanner)
 
-	f, _ := eng.ProcessFrame(pkt, time.Now())
+	_, _ = eng.ProcessFrame(pkt, time.Now())
 	_ = eng.Close()
 
 	var foundAlert bool
 	for _, a := range snk.alerts {
-		if a.DstPort == 443 || a.SrcPort == 443 {
+		if a.Rule == "ANOMALOUS_NON_TLS_PORT_443" && (a.DstPort == 443 || a.SrcPort == 443) {
 			foundAlert = true
 			break
 		}
 	}
 
 	if !foundAlert {
-		t.Logf("LIMITATION DISCOVERED (MITRE T1571): SSH banner on port 443 returned Unknown protocol (matched: %q) with no PORT_SPOOF alert fired.", f.L7Metadata.Protocol)
+		t.Fatalf("expected ANOMALOUS_NON_TLS_PORT_443 alert for SSH banner on port 443, got alerts: %+v", snk.alerts)
 	}
 }
 
 // Test_MITRE_T1205_SYN_FIN_Illegal_Flag_Combination tests engine resilience to TCP flag manipulation (Nmap SYN+FIN).
 func Test_MITRE_T1205_SYN_FIN_Illegal_Flag_Combination(t *testing.T) {
-	eng, _ := engine.NewEngine(layers.LinkTypeEthernet, flow.DefaultEvictionConfig())
+	snk := &captureSink{}
+	eng, _ := engine.NewEngine(layers.LinkTypeEthernet, flow.DefaultEvictionConfig(), snk)
 
 	clientIP := net.ParseIP("10.0.0.1")
 	serverIP := net.ParseIP("10.0.0.2")
@@ -136,12 +137,19 @@ func Test_MITRE_T1205_SYN_FIN_Illegal_Flag_Combination(t *testing.T) {
 	if err != nil {
 		t.Fatalf("engine failed on SYN+FIN packet: %v", err)
 	}
+	if f == nil {
+		t.Fatalf("expected flow to be created")
+	}
 
-	if f != nil {
-		// Does the engine set Closing=true on the very first packet?
-		if f.Closing && f.SynSeen {
-			t.Logf("OBSERVATION (MITRE T1205): Illegal SYN+FIN packet simultaneously marked flow SynSeen=true and Closing=true.")
+	var foundFlagAlert bool
+	for _, a := range snk.alerts {
+		if a.Rule == "TCP_ILLEGAL_FLAGS" {
+			foundFlagAlert = true
+			break
 		}
+	}
+	if !foundFlagAlert {
+		t.Fatalf("expected TCP_ILLEGAL_FLAGS alert for SYN+FIN packet, got: %+v", snk.alerts)
 	}
 }
 

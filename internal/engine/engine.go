@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/netip"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -17,6 +18,8 @@ import (
 
 	"github.com/google/gopacket/layers"
 )
+
+var cloudMetadataIP = netip.MustParseAddr("169.254.169.254")
 
 // Metrics exposes real-time aggregate packet and flow counters.
 type Metrics struct {
@@ -98,6 +101,12 @@ func (e *Engine) ProcessFrame(data []byte, ts time.Time) (*flow.Flow, error) {
 	key := flow.NewFlowKey(pkt.SrcIP, pkt.SrcPort, pkt.DstIP, pkt.DstPort, pkt.Proto)
 	f := e.table.GetOrCreateWithEvict(key, pkt.SrcIP, pkt.SrcPort, pkt.Length, pkt.TCPFlags, ts, e.emitFlowEvent)
 
+	// MITRE T1205: Illegal TCP flag combinations (SYN+FIN or SYN+RST)
+	if pkt.Proto == 6 && !f.AlertEmitted && (pkt.TCPFlags&capture.FlagSYN) != 0 && (pkt.TCPFlags&(capture.FlagFIN|capture.FlagRST)) != 0 {
+		e.emitAlert(f, "TCP_ILLEGAL_FLAGS", "HIGH",
+			fmt.Sprintf("Illegal TCP flag combination detected (flags=0x%02x)", pkt.TCPFlags))
+	}
+
 	// L7 Inspection Pipeline
 	if len(pkt.Payload) > 0 && !f.L7Bypass {
 		if pkt.Proto == 17 { // UDP (e.g. DNS, QUIC)
@@ -126,17 +135,47 @@ func (e *Engine) ProcessFrame(data []byte, ts time.Time) (*flow.Flow, error) {
 				if verdict == protocol.VerdictMatched {
 					f.SetL7Metadata(meta)
 					e.checkSecurityAlerts(f)
-				} else if verdict == protocol.VerdictUnknown && len(stream) >= 512 {
-					// Stop inspecting unknown binary protocols after 512 bytes
-					f.L7Bypass = true
-					reassembly.PutReassembler(f.Reassembler)
-					f.Reassembler = nil
+				} else if verdict == protocol.VerdictUnknown {
+					// MITRE T1571: Non-TLS/non-HTTP protocol masquerading on port 443 (e.g. SSH)
+					if !f.AlertEmitted && (pkt.DstPort == 443 || pkt.SrcPort == 443) && len(stream) >= 32 {
+						e.emitAlert(f, "ANOMALOUS_NON_TLS_PORT_443", "HIGH",
+							"Non-TLS protocol traffic detected on HTTPS port 443")
+					}
+					if len(stream) >= 512 {
+						// Stop inspecting unknown binary protocols after 512 bytes
+						f.L7Bypass = true
+						reassembly.PutReassembler(f.Reassembler)
+						f.Reassembler = nil
+					}
 				}
 			}
 		}
 	}
 
 	return f, nil
+}
+
+func (e *Engine) emitAlert(f *flow.Flow, rule, severity, msg string) {
+	if f.AlertEmitted || e.sink == nil {
+		return
+	}
+	protoStr := "TCP"
+	if f.Key.Proto == 17 {
+		protoStr = "UDP"
+	}
+	f.AlertEmitted = true
+	e.sink.EmitAlert(sink.AlertEvent{
+		Timestamp: f.LastSeen,
+		Rule:      rule,
+		Severity:  severity,
+		SrcIP:     f.InitiatorIP.String(),
+		DstIP:     f.ResponderIP().String(),
+		SrcPort:   f.InitiatorPort,
+		DstPort:   f.ResponderPort(),
+		Protocol:  protoStr,
+		Message:   msg,
+		Details:   f.L7Metadata.DetailsMap(),
+	})
 }
 
 func (e *Engine) checkSecurityAlerts(f *flow.Flow) {
@@ -146,62 +185,32 @@ func (e *Engine) checkSecurityAlerts(f *flow.Flow) {
 
 	respIP := f.ResponderIP()
 	respPort := f.ResponderPort()
-	protoStr := "TCP"
-	if f.Key.Proto == 17 {
-		protoStr = "UDP"
+
+	// Rule -1: Cloud Metadata Service SSRF (MITRE T1552.005)
+	if respIP == cloudMetadataIP {
+		e.emitAlert(f, "CLOUD_METADATA_SSRF", "HIGH",
+			"Egress to cloud instance metadata service (169.254.169.254)")
+		return
 	}
 
 	// Rule 0: Protocol Padding Evasion (Junk noise prepended before L7 payload)
 	if f.L7Metadata.PaddingOffset > 0 {
-		f.AlertEmitted = true
-		e.sink.EmitAlert(sink.AlertEvent{
-			Timestamp: f.LastSeen,
-			Rule:      "PROTOCOL_PADDING_EVASION",
-			Severity:  "HIGH",
-			SrcIP:     f.InitiatorIP.String(),
-			DstIP:     respIP.String(),
-			SrcPort:   f.InitiatorPort,
-			DstPort:   respPort,
-			Protocol:  protoStr,
-			Message:   fmt.Sprintf("Protocol padding detected: %d junk bytes prepended before %s payload", f.L7Metadata.PaddingOffset, f.L7Metadata.Protocol),
-			Details:   f.L7Metadata.DetailsMap(),
-		})
+		e.emitAlert(f, "PROTOCOL_PADDING_EVASION", "HIGH",
+			fmt.Sprintf("Protocol padding detected: %d junk bytes prepended before %s payload", f.L7Metadata.PaddingOffset, f.L7Metadata.Protocol))
 		return
 	}
 
 	// Rule 1: HTTP Checks
 	if f.L7Metadata.Protocol == "HTTP" {
 		if respPort == 443 {
-			f.AlertEmitted = true
-			e.sink.EmitAlert(sink.AlertEvent{
-				Timestamp: f.LastSeen,
-				Rule:      "PORT_SPOOF_HTTP",
-				Severity:  "HIGH",
-				SrcIP:     f.InitiatorIP.String(),
-				DstIP:     respIP.String(),
-				SrcPort:   f.InitiatorPort,
-				DstPort:   respPort,
-				Protocol:  protoStr,
-				Message:   "Cleartext HTTP traffic detected on HTTPS port 443",
-				Details:   f.L7Metadata.DetailsMap(),
-			})
+			e.emitAlert(f, "PORT_SPOOF_HTTP", "HIGH",
+				"Cleartext HTTP traffic detected on HTTPS port 443")
 			return
 		}
 
 		if dupHost := f.L7Metadata.DuplicateHost; dupHost != "" {
-			f.AlertEmitted = true
-			e.sink.EmitAlert(sink.AlertEvent{
-				Timestamp: f.LastSeen,
-				Rule:      "HTTP_DUPLICATE_HOST",
-				Severity:  "WARN",
-				SrcIP:     f.InitiatorIP.String(),
-				DstIP:     respIP.String(),
-				SrcPort:   f.InitiatorPort,
-				DstPort:   respPort,
-				Protocol:  protoStr,
-				Message:   fmt.Sprintf("HTTP request smuggling detected: duplicate Host header (%s vs %s)", f.L7Metadata.Host, dupHost),
-				Details:   f.L7Metadata.DetailsMap(),
-			})
+			e.emitAlert(f, "HTTP_DUPLICATE_HOST", "WARN",
+				fmt.Sprintf("HTTP request smuggling detected: duplicate Host header (%s vs %s)", f.L7Metadata.Host, dupHost))
 			return
 		}
 	}
@@ -213,53 +222,21 @@ func (e *Engine) checkSecurityAlerts(f *flow.Flow) {
 			return
 		}
 
-		f.AlertEmitted = true
 		if f.L7Metadata.Host == "direct-ip" && e.secConfig.StandardTLSPorts.Has(respPort) {
-			e.sink.EmitAlert(sink.AlertEvent{
-				Timestamp: f.LastSeen,
-				Rule:      "DIRECT_IP_HTTPS",
-				Severity:  "WARN",
-				SrcIP:     f.InitiatorIP.String(),
-				DstIP:     respIP.String(),
-				SrcPort:   f.InitiatorPort,
-				DstPort:   respPort,
-				Protocol:  protoStr,
-				Message:   fmt.Sprintf("Direct-IP HTTPS connection to %s (omitted SNI extension)", respIP),
-				Details:   f.L7Metadata.DetailsMap(),
-			})
+			e.emitAlert(f, "DIRECT_IP_HTTPS", "WARN",
+				fmt.Sprintf("Direct-IP HTTPS connection to %s (omitted SNI extension)", respIP))
 			return
 		}
 
 		if respPort == 80 || respPort == 8080 {
-			// Plain HTTP port spoofing
-			e.sink.EmitAlert(sink.AlertEvent{
-				Timestamp: f.LastSeen,
-				Rule:      "PORT_SPOOF_TLS",
-				Severity:  "WARN",
-				SrcIP:     f.InitiatorIP.String(),
-				DstIP:     respIP.String(),
-				SrcPort:   f.InitiatorPort,
-				DstPort:   respPort,
-				Protocol:  protoStr,
-				Message:   fmt.Sprintf("Encrypted TLS traffic detected on plain HTTP port %d", respPort),
-				Details:   f.L7Metadata.DetailsMap(),
-			})
+			e.emitAlert(f, "PORT_SPOOF_TLS", "WARN",
+				fmt.Sprintf("Encrypted TLS traffic detected on plain HTTP port %d", respPort))
 			return
 		}
 
 		// TLS on arbitrary non-standard port (e.g. 4444, 1337 - C2 beaconing)
-		e.sink.EmitAlert(sink.AlertEvent{
-			Timestamp: f.LastSeen,
-			Rule:      "SUSPICIOUS_HIGH_PORT_TLS",
-			Severity:  "HIGH",
-			SrcIP:     f.InitiatorIP.String(),
-			DstIP:     respIP.String(),
-			SrcPort:   f.InitiatorPort,
-			DstPort:   respPort,
-			Protocol:  protoStr,
-			Message:   fmt.Sprintf("Encrypted TLS traffic detected on non-standard port %d", respPort),
-			Details:   f.L7Metadata.DetailsMap(),
-		})
+		e.emitAlert(f, "SUSPICIOUS_HIGH_PORT_TLS", "HIGH",
+			fmt.Sprintf("Encrypted TLS traffic detected on non-standard port %d", respPort))
 		return
 	}
 
@@ -275,19 +252,8 @@ func (e *Engine) checkSecurityAlerts(f *flow.Flow) {
 		if len(sublabel) > 45 {
 			entropy := protocol.FastShannonEntropy(sublabel)
 			if entropy > 4.2 {
-				f.AlertEmitted = true
-				e.sink.EmitAlert(sink.AlertEvent{
-					Timestamp: f.LastSeen,
-					Rule:      "DNS_TUNNELING_EXFILTRATION",
-					Severity:  "HIGH",
-					SrcIP:     f.InitiatorIP.String(),
-					DstIP:     respIP.String(),
-					SrcPort:   f.InitiatorPort,
-					DstPort:   respPort,
-					Protocol:  protoStr,
-					Message:   fmt.Sprintf("DNS tunneling exfiltration detected in subdomain: entropy %.2f bits/byte (length %d)", entropy, len(sublabel)),
-					Details:   f.L7Metadata.DetailsMap(),
-				})
+				e.emitAlert(f, "DNS_TUNNELING_EXFILTRATION", "HIGH",
+					fmt.Sprintf("DNS tunneling exfiltration detected in subdomain: entropy %.2f bits/byte (length %d)", entropy, len(sublabel)))
 				return
 			}
 		}
@@ -295,19 +261,8 @@ func (e *Engine) checkSecurityAlerts(f *flow.Flow) {
 
 	// Rule 4: DNS on non-standard port (not standard DNS 53, DoT 853, and not LAN multicast 5353 mDNS / 5355 LLMNR)
 	if f.L7Metadata.Protocol == "DNS" && !e.secConfig.StandardDNSPorts.Has(respPort) {
-		f.AlertEmitted = true
-		e.sink.EmitAlert(sink.AlertEvent{
-			Timestamp: f.LastSeen,
-			Rule:      "ANOMALOUS_DNS_PORT",
-			Severity:  "INFO",
-			SrcIP:     f.InitiatorIP.String(),
-			DstIP:     respIP.String(),
-			SrcPort:   f.InitiatorPort,
-			DstPort:   respPort,
-			Protocol:  protoStr,
-			Message:   fmt.Sprintf("DNS traffic detected on non-standard port %d", respPort),
-			Details:   f.L7Metadata.DetailsMap(),
-		})
+		e.emitAlert(f, "ANOMALOUS_DNS_PORT", "INFO",
+			fmt.Sprintf("DNS traffic detected on non-standard port %d", respPort))
 		return
 	}
 }
