@@ -1,6 +1,6 @@
 {
   "name": "foxdpi",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "High-Performance Passive Layer 7 Deep Packet Inspection Engine in Go",
   "bin": {
     "foxdpi": "./bin/foxdpi.js"

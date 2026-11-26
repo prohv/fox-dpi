@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.5] - 2026-11-26
+
+### Added
+- **Configurable Port Whitelists**:
+  - Added O(1), zero-allocation `[1024]uint64` `PortSet` bitset and `SecurityConfig` (`-allow-tls-ports`, `-allow-dns-ports`) for enterprise TLS and DNS port allowlists.
+- **MITRE ATT&CK Detection Rules**:
+  - `CLOUD_METADATA_SSRF` (`HIGH`): Detects egress to `169.254.169.254` (T1552.005).
+  - `ANOMALOUS_NON_TLS_PORT_443` (`HIGH`): Flags non-TLS/non-HTTP traffic masquerading on port 443 (T1571).
+  - `TCP_ILLEGAL_FLAGS` (`HIGH`): Flags illegal `SYN+FIN` / `SYN+RST` flag combinations (T1205).
+  - Bounded adaptive stateless L7 re-sampling past the 512B padding cutoff (T1001.003).
+- **OWASP & AI Agent Detection Rules**:
+  - `SSRF_INTERNAL_EGRESS` (`HIGH`, opt-in via `-alert-internal-ssrf`): Detects HTTP egress to RFC 1918 / loopback IPs (A10:2021).
+  - `PLAINTEXT_SECRET_LEAK` (`HIGH`): Zero-alloc query scanner for `api_key=`, `token=`, `password=`, `secret=`, `bearer=` (A02:2021).
+  - `RECON_SENSITIVE_FILE_PROBE` (`WARN`): Detects probing of `/.env`, `/.git/config`, `/actuator/*`, `/wp-config.php` (A05:2021).
+  - `AI_AGENT_SUSPICIOUS_EXFIL` (`HIGH`): Flags HTTP/TLS connections to disposable exfil webhooks (`webhook.site`, `requestbin.net`, `transfer.sh`, `ngrok-free.app`).
+
 ## [0.1.4] - 2026-11-12
 
 ### Added

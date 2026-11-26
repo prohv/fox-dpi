@@ -8,7 +8,7 @@ const path = require('path');
 const https = require('https');
 const { execSync } = require('child_process');
 
-const VERSION = 'v0.1.4';
+const VERSION = 'v0.1.5';
 const REPO = 'prohv/fox-dpi';
 
 const PLATFORM_MAP = {
