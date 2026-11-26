@@ -126,26 +126,40 @@ func (e *Engine) ProcessFrame(data []byte, ts time.Time) (*flow.Flow, error) {
 				e.checkSecurityAlerts(f)
 			}
 		} else if pkt.Proto == 6 { // TCP (e.g. TLS, HTTP)
-			if f.Reassembler == nil {
-				f.Reassembler = reassembly.GetReassembler(pkt.TCPSeq)
-			}
-			stream := f.Reassembler.Push(pkt.TCPSeq, pkt.Payload)
-			if len(stream) > 0 {
-				verdict, meta, _ := e.dispatcher.Dispatch(stream, 6)
+			if f.L7ProbeCount == 0 {
+				if f.Reassembler == nil {
+					f.Reassembler = reassembly.GetReassembler(pkt.TCPSeq)
+				}
+				stream := f.Reassembler.Push(pkt.TCPSeq, pkt.Payload)
+				if len(stream) > 0 {
+					verdict, meta, _ := e.dispatcher.Dispatch(stream, 6)
+					if verdict == protocol.VerdictMatched {
+						f.SetL7Metadata(meta)
+						e.checkSecurityAlerts(f)
+					} else if verdict == protocol.VerdictUnknown {
+						// MITRE T1571: Non-TLS/non-HTTP protocol masquerading on port 443 (e.g. SSH)
+						if !f.AlertEmitted && (pkt.DstPort == 443 || pkt.SrcPort == 443) && len(stream) >= 32 {
+							e.emitAlert(f, "ANOMALOUS_NON_TLS_PORT_443", "HIGH",
+								"Non-TLS protocol traffic detected on HTTPS port 443")
+						}
+						if len(stream) >= 512 {
+							// Free reassembly buffer at 512B, then allow bounded stateless packet re-sampling
+							reassembly.PutReassembler(f.Reassembler)
+							f.Reassembler = nil
+							f.L7ProbeCount = 1
+						}
+					}
+				}
+			} else {
+				// Adaptive stateless re-sampling past 512B padding threshold (MITRE T1001.003)
+				verdict, meta, _ := e.dispatcher.Dispatch(pkt.Payload, 6)
 				if verdict == protocol.VerdictMatched {
 					f.SetL7Metadata(meta)
 					e.checkSecurityAlerts(f)
-				} else if verdict == protocol.VerdictUnknown {
-					// MITRE T1571: Non-TLS/non-HTTP protocol masquerading on port 443 (e.g. SSH)
-					if !f.AlertEmitted && (pkt.DstPort == 443 || pkt.SrcPort == 443) && len(stream) >= 32 {
-						e.emitAlert(f, "ANOMALOUS_NON_TLS_PORT_443", "HIGH",
-							"Non-TLS protocol traffic detected on HTTPS port 443")
-					}
-					if len(stream) >= 512 {
-						// Stop inspecting unknown binary protocols after 512 bytes
+				} else {
+					f.L7ProbeCount++
+					if f.L7ProbeCount >= 16 {
 						f.L7Bypass = true
-						reassembly.PutReassembler(f.Reassembler)
-						f.Reassembler = nil
 					}
 				}
 			}

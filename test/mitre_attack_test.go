@@ -46,17 +46,18 @@ func Test_MITRE_T1001_Padding_Threshold_Bypass(t *testing.T) {
 	p1 := serializeTCPWithSeq(clientIP, c2IP, 54001, 80, 1000, true, false, junk)
 	f, _ := eng.ProcessFrame(p1, time.Now())
 
-	if f == nil || !f.L7Bypass {
-		t.Fatalf("expected engine to set L7Bypass=true after 512 bytes of unknown protocol")
+	if f == nil || f.Reassembler != nil {
+		t.Fatalf("expected engine to free Reassembler after 512 bytes of unknown protocol")
 	}
 
-	// Phase 2: Now that L7Bypass is active, attacker sends real HTTP exploit payload (Seq 1512..)
+	// Phase 2: Attacker sends real HTTP exploit payload (Seq 1512..); adaptive re-sampling must detect it
 	httpExploit := []byte("GET /c2/beacon?id=infected HTTP/1.1\r\nHost: evil.c2\r\n\r\n")
 	p2 := serializeTCPWithSeq(clientIP, c2IP, 54001, 80, 1512, true, false, httpExploit)
 	f2, _ := eng.ProcessFrame(p2, time.Now().Add(10*time.Millisecond))
 
-	if f2 != nil && f2.L7Metadata.Protocol == "" {
-		t.Logf("LIMITATION DISCOVERED (MITRE T1001.003): Prepending 512 bytes of noise triggers L7Bypass=true, blinding engine to subsequent HTTP exploit payload.")
+	if f2 == nil || f2.L7Metadata.Protocol != "HTTP" || f2.L7Metadata.Host != "evil.c2" {
+		t.Fatalf("expected adaptive re-sampling to detect HTTP exploit after 512B padding, got protocol=%q host=%q",
+			f2.L7Metadata.Protocol, f2.L7Metadata.Host)
 	}
 }
 

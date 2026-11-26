@@ -48,6 +48,7 @@ type Flow struct {
 	L7Metadata   protocol.Metadata
 	L7Identified bool
 	L7Bypass     bool
+	L7ProbeCount uint8
 	AlertEmitted bool
 	Reassembler  *reassembly.StreamReassembler
 }
