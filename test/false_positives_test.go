@@ -182,3 +182,31 @@ func Test_False_Positives_Benign_Workloads(t *testing.T) {
 		t.Errorf("Expected 0 false positive alerts on benign developer/web traffic, but got %d", len(snk.alerts))
 	}
 }
+
+func Test_False_Positives_Custom_Port_Whitelists(t *testing.T) {
+	snk := &captureSink{}
+	eng, err := engine.NewEngine(layers.LinkTypeEthernet, flow.DefaultEvictionConfig(), snk)
+	if err != nil {
+		t.Fatalf("failed to init engine: %v", err)
+	}
+	defer eng.Close()
+
+	secCfg := engine.DefaultSecurityConfig()
+	secCfg.StandardTLSPorts.Add(9000)
+	secCfg.StandardDNSPorts.Add(5354)
+	eng.SetSecurityConfig(secCfg)
+
+	clientIP := net.ParseIP("192.168.1.100")
+	serverIP := net.ParseIP("10.96.0.2")
+	now := time.Now()
+
+	tlsPkt := serializeFrame(clientIP, serverIP, 46000, 9000, true, false, true, false, false, buildTestTLSClientHello("custom.internal.dev"))
+	_, _ = eng.ProcessFrame(tlsPkt, now)
+
+	dnsPkt := serializeFrame(clientIP, serverIP, 54322, 5354, false, false, false, false, false, buildDNSQueryPacket("local-resolver.dev"))
+	_, _ = eng.ProcessFrame(dnsPkt, now)
+
+	if len(snk.alerts) != 0 {
+		t.Errorf("expected 0 alerts for whitelisted custom ports 9000/5354, got %d: %+v", len(snk.alerts), snk.alerts)
+	}
+}

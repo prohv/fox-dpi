@@ -38,6 +38,7 @@ type Engine struct {
 	dispatcher   *protocol.Dispatcher
 	worker       *flow.EvictionWorker
 	evictConfig  flow.EvictionConfig
+	secConfig    SecurityConfig
 	sink         sink.Sink
 
 	totalPackets uint64
@@ -63,6 +64,7 @@ func NewEngine(linkType layers.LinkType, cfg flow.EvictionConfig, sinks ...sink.
 		decapsulator: d,
 		dispatcher:   protocol.NewDispatcher(),
 		evictConfig:  cfg,
+		secConfig:    DefaultSecurityConfig(),
 		sink:         s,
 	}
 
@@ -70,6 +72,11 @@ func NewEngine(linkType layers.LinkType, cfg flow.EvictionConfig, sinks ...sink.
 	eng.worker = worker
 
 	return eng, nil
+}
+
+// SetSecurityConfig updates the engine's port allowlists and detection options.
+func (e *Engine) SetSecurityConfig(cfg SecurityConfig) {
+	e.secConfig = cfg
 }
 
 // Table returns the underlying flow table.
@@ -130,22 +137,6 @@ func (e *Engine) ProcessFrame(data []byte, ts time.Time) (*flow.Flow, error) {
 	}
 
 	return f, nil
-}
-
-// isStandardTLSPort checks whether a destination port is standard for HTTPS or legitimate infrastructure.
-func isStandardTLSPort(port uint16) bool {
-	switch port {
-	case 443, 8443: // Standard HTTPS / HTTPS-Alt
-		return true
-	case 6443, 9443: // Kubernetes API server / Webhooks
-		return true
-	case 5432: // PostgreSQL TLS
-		return true
-	case 6380: // Redis TLS
-		return true
-	default:
-		return false
-	}
 }
 
 func (e *Engine) checkSecurityAlerts(f *flow.Flow) {
@@ -218,12 +209,12 @@ func (e *Engine) checkSecurityAlerts(f *flow.Flow) {
 	// Rule 2: TLS Port Checks
 	if f.L7Metadata.Protocol == "TLS" {
 		// Fast-path: standard HTTPS and infrastructure ports with valid SNI (99% of traffic), exit immediately in 1 cycle
-		if isStandardTLSPort(respPort) && f.L7Metadata.Host != "direct-ip" {
+		if e.secConfig.StandardTLSPorts.Has(respPort) && f.L7Metadata.Host != "direct-ip" {
 			return
 		}
 
 		f.AlertEmitted = true
-		if f.L7Metadata.Host == "direct-ip" && isStandardTLSPort(respPort) {
+		if f.L7Metadata.Host == "direct-ip" && e.secConfig.StandardTLSPorts.Has(respPort) {
 			e.sink.EmitAlert(sink.AlertEvent{
 				Timestamp: f.LastSeen,
 				Rule:      "DIRECT_IP_HTTPS",
@@ -303,7 +294,7 @@ func (e *Engine) checkSecurityAlerts(f *flow.Flow) {
 	}
 
 	// Rule 4: DNS on non-standard port (not standard DNS 53, DoT 853, and not LAN multicast 5353 mDNS / 5355 LLMNR)
-	if f.L7Metadata.Protocol == "DNS" && respPort != 53 && respPort != 853 && respPort != 5353 && respPort != 5355 {
+	if f.L7Metadata.Protocol == "DNS" && !e.secConfig.StandardDNSPorts.Has(respPort) {
 		f.AlertEmitted = true
 		e.sink.EmitAlert(sink.AlertEvent{
 			Timestamp: f.LastSeen,

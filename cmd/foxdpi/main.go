@@ -30,6 +30,8 @@ func main() {
 	outputDir := flag.String("o", "output", "Directory to store flows.jsonl and alerts.jsonl")
 	rotateMB := flag.Int("rotate-mb", 10, "Maximum telemetry file size in MB before gzip rotation")
 	headlessFlag := flag.Bool("headless", false, "Disable interactive TUI and run in headless streaming mode")
+	allowTLSPorts := flag.String("allow-tls-ports", "", "Comma-separated extra TLS ports to whitelist (e.g. 3000,9000)")
+	allowDNSPorts := flag.String("allow-dns-ports", "", "Comma-separated extra DNS ports to whitelist (e.g. 5354)")
 	listIfaces := flag.Bool("list", false, "List available network interfaces and exit")
 	versionFlag := flag.Bool("version", false, "Print foxdpi version and exit")
 
@@ -56,6 +58,24 @@ func main() {
 		fmt.Println()
 		flag.PrintDefaults()
 		os.Exit(1)
+	}
+
+	secCfg := engine.DefaultSecurityConfig()
+	if extraTLS, err := engine.ParsePorts(*allowTLSPorts); err != nil {
+		fmt.Fprintf(os.Stderr, "Invalid -allow-tls-ports: %v\n", err)
+		os.Exit(1)
+	} else {
+		for _, p := range extraTLS {
+			secCfg.StandardTLSPorts.Add(p)
+		}
+	}
+	if extraDNS, err := engine.ParsePorts(*allowDNSPorts); err != nil {
+		fmt.Fprintf(os.Stderr, "Invalid -allow-dns-ports: %v\n", err)
+		os.Exit(1)
+	} else {
+		for _, p := range extraDNS {
+			secCfg.StandardDNSPorts.Add(p)
+		}
 	}
 
 	// Initialize Telemetry Sink
@@ -123,6 +143,7 @@ func main() {
 		_ = telemetrySink.Close()
 		os.Exit(1)
 	}
+	eng.SetSecurityConfig(secCfg)
 
 	// Cooperative Signal Handling for Graceful Shutdown
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
