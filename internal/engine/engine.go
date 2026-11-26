@@ -227,12 +227,41 @@ func (e *Engine) checkSecurityAlerts(f *flow.Flow) {
 				fmt.Sprintf("HTTP request smuggling detected: duplicate Host header (%s vs %s)", f.L7Metadata.Host, dupHost))
 			return
 		}
+
+		if e.secConfig.EnableInternalSSRF && isInternalIP(respIP) {
+			e.emitAlert(f, "SSRF_INTERNAL_EGRESS", "HIGH",
+				fmt.Sprintf("Potential SSRF: HTTP egress to internal/loopback IP %s", respIP))
+			return
+		}
+
+		if path := f.L7Metadata.Path; path != "" {
+			if hasSensitiveQueryParam(path) {
+				e.emitAlert(f, "PLAINTEXT_SECRET_LEAK", "HIGH",
+					"Sensitive credential or API key detected in cleartext HTTP query string")
+				return
+			}
+			if isReconProbePath(path) {
+				e.emitAlert(f, "RECON_SENSITIVE_FILE_PROBE", "WARN",
+					fmt.Sprintf("Sensitive configuration/recon probe detected: %s", path))
+				return
+			}
+		}
+
+		if isExfilWebhookHost(f.L7Metadata.Host) {
+			e.emitAlert(f, "AI_AGENT_SUSPICIOUS_EXFIL", "HIGH",
+				fmt.Sprintf("Outbound request to disposable webhook/exfiltration host %s", f.L7Metadata.Host))
+			return
+		}
 	}
 
 	// Rule 2: TLS Port Checks
 	if f.L7Metadata.Protocol == "TLS" {
 		// Fast-path: standard HTTPS and infrastructure ports with valid SNI (99% of traffic), exit immediately in 1 cycle
 		if e.secConfig.StandardTLSPorts.Has(respPort) && f.L7Metadata.Host != "direct-ip" {
+			if isExfilWebhookHost(f.L7Metadata.Host) {
+				e.emitAlert(f, "AI_AGENT_SUSPICIOUS_EXFIL", "HIGH",
+					fmt.Sprintf("Encrypted TLS connection to disposable webhook/exfiltration host %s", f.L7Metadata.Host))
+			}
 			return
 		}
 
@@ -279,6 +308,44 @@ func (e *Engine) checkSecurityAlerts(f *flow.Flow) {
 			fmt.Sprintf("DNS traffic detected on non-standard port %d", respPort))
 		return
 	}
+}
+
+// isInternalIP reports whether addr is RFC1918 private or loopback with zero heap allocations.
+func isInternalIP(addr netip.Addr) bool {
+	return addr.IsPrivate() || addr.IsLoopback()
+}
+
+// hasSensitiveQueryParam scans HTTP query parameters for cleartext secrets without heap allocations.
+func hasSensitiveQueryParam(path string) bool {
+	qIdx := strings.IndexByte(path, '?')
+	if qIdx == -1 {
+		return false
+	}
+	query := path[qIdx+1:]
+	return strings.Contains(query, "api_key=") ||
+		strings.Contains(query, "apikey=") ||
+		strings.Contains(query, "token=") ||
+		strings.Contains(query, "password=") ||
+		strings.Contains(query, "secret=") ||
+		strings.Contains(query, "bearer=")
+}
+
+// isReconProbePath checks for common exposed config/actuator probing paths without heap allocations.
+func isReconProbePath(path string) bool {
+	return strings.HasPrefix(path, "/.env") ||
+		strings.HasPrefix(path, "/.git/config") ||
+		strings.HasPrefix(path, "/actuator/env") ||
+		strings.HasPrefix(path, "/actuator/heapdump") ||
+		strings.HasPrefix(path, "/wp-config.php")
+}
+
+// isExfilWebhookHost matches known disposable webhook/tunneling domains without heap allocations.
+func isExfilWebhookHost(host string) bool {
+	return host == "webhook.site" ||
+		host == "requestbin.net" ||
+		host == "transfer.sh" ||
+		strings.HasSuffix(host, ".ngrok-free.app") ||
+		host == "ngrok-free.app"
 }
 
 func (e *Engine) emitFlowEvent(f *flow.Flow) {

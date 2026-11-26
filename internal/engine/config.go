@@ -21,8 +21,9 @@ func (p *PortSet) Has(port uint16) bool {
 
 // SecurityConfig controls configurable alert whitelists and optional detection rules.
 type SecurityConfig struct {
-	StandardTLSPorts PortSet
-	StandardDNSPorts PortSet
+	StandardTLSPorts   PortSet
+	StandardDNSPorts   PortSet
+	EnableInternalSSRF bool
 }
 
 // DefaultSecurityConfig returns the standard enterprise TLS and DNS port allowlists.

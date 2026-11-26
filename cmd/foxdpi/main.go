@@ -32,6 +32,7 @@ func main() {
 	headlessFlag := flag.Bool("headless", false, "Disable interactive TUI and run in headless streaming mode")
 	allowTLSPorts := flag.String("allow-tls-ports", "", "Comma-separated extra TLS ports to whitelist (e.g. 3000,9000)")
 	allowDNSPorts := flag.String("allow-dns-ports", "", "Comma-separated extra DNS ports to whitelist (e.g. 5354)")
+	alertInternalSSRF := flag.Bool("alert-internal-ssrf", false, "Emit SSRF_INTERNAL_EGRESS alerts for HTTP traffic to RFC1918/loopback IPs")
 	listIfaces := flag.Bool("list", false, "List available network interfaces and exit")
 	versionFlag := flag.Bool("version", false, "Print foxdpi version and exit")
 
@@ -61,6 +62,7 @@ func main() {
 	}
 
 	secCfg := engine.DefaultSecurityConfig()
+	secCfg.EnableInternalSSRF = *alertInternalSSRF
 	if extraTLS, err := engine.ParsePorts(*allowTLSPorts); err != nil {
 		fmt.Fprintf(os.Stderr, "Invalid -allow-tls-ports: %v\n", err)
 		os.Exit(1)

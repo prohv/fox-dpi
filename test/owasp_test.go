@@ -21,6 +21,9 @@ func Test_OWASP_A10_SSRF_Internal_Egress(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to init engine: %v", err)
 	}
+	secCfg := engine.DefaultSecurityConfig()
+	secCfg.EnableInternalSSRF = true
+	eng.SetSecurityConfig(secCfg)
 
 	clientIP := net.ParseIP("192.168.1.50")
 	// Target internal microservice / redis / admin console
@@ -63,7 +66,7 @@ func Test_OWASP_A10_SSRF_Internal_Egress(t *testing.T) {
 		}
 
 		if !hasSSRFFlag {
-			t.Logf("LIMITATION DISCOVERED (OWASP A10:2021 SSRF): Egress to internal IP %s (%s) parsed as HTTP without triggering SSRF security alert.", tt.ip, tt.desc)
+			t.Fatalf("expected SSRF_INTERNAL_EGRESS alert for %s (%s), got alerts: %+v", tt.ip, tt.desc, snk.alerts)
 		}
 	}
 }
@@ -76,6 +79,9 @@ func Test_OWASP_A02_Cryptographic_Failures_Plaintext_Secret_Leak(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to init engine: %v", err)
 	}
+	secCfg := engine.DefaultSecurityConfig()
+	secCfg.EnableInternalSSRF = true
+	eng.SetSecurityConfig(secCfg)
 
 	clientIP := net.ParseIP("10.10.10.2")
 	destIP := net.ParseIP("93.184.216.34")
@@ -98,9 +104,10 @@ func Test_OWASP_A02_Cryptographic_Failures_Plaintext_Secret_Leak(t *testing.T) {
 		},
 	}
 
-	for _, tt := range secretRequests {
+	for i, tt := range secretRequests {
 		now := time.Now()
-		pkt := serializeFrame(clientIP, destIP, 54200, 80, true, false, false, false, false, []byte(tt.req))
+		snk.alerts = nil
+		pkt := serializeFrame(clientIP, destIP, uint16(54200+i), 80, true, false, false, false, false, []byte(tt.req))
 
 		f, err := eng.ProcessFrame(pkt, now)
 		if err != nil {
@@ -114,7 +121,6 @@ func Test_OWASP_A02_Cryptographic_Failures_Plaintext_Secret_Leak(t *testing.T) {
 			t.Errorf("[%s] expected HTTP protocol, got %s", tt.name, f.L7Metadata.Protocol)
 		}
 
-		// Limitation check: does engine inspect URI/path for leaked sensitive credentials?
 		hasSecretAlert := false
 		for _, a := range snk.alerts {
 			if a.Rule == "PLAINTEXT_SECRET_LEAK" || a.Rule == "CREDENTIAL_EXPOSURE" {
@@ -124,7 +130,7 @@ func Test_OWASP_A02_Cryptographic_Failures_Plaintext_Secret_Leak(t *testing.T) {
 		}
 
 		if !hasSecretAlert {
-			t.Logf("LIMITATION DISCOVERED (OWASP A02:2021 Plaintext Secrets): %s extracted path %q over cleartext HTTP without flagging credential exposure.", tt.name, f.L7Metadata.Detail("path"))
+			t.Fatalf("expected PLAINTEXT_SECRET_LEAK alert for %s (path %q), got: %+v", tt.name, f.L7Metadata.Detail("path"), snk.alerts)
 		}
 	}
 }
@@ -137,6 +143,9 @@ func Test_OWASP_A05_Security_Misconfiguration_Recon_Probing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to init engine: %v", err)
 	}
+	secCfg := engine.DefaultSecurityConfig()
+	secCfg.EnableInternalSSRF = true
+	eng.SetSecurityConfig(secCfg)
 
 	clientIP := net.ParseIP("198.51.100.22")
 	targetIP := net.ParseIP("203.0.113.10")
@@ -149,9 +158,10 @@ func Test_OWASP_A05_Security_Misconfiguration_Recon_Probing(t *testing.T) {
 		"/wp-config.php.bak",
 	}
 
-	for _, path := range reconPaths {
+	for i, path := range reconPaths {
+		snk.alerts = nil
 		rawReq := "GET " + path + " HTTP/1.1\r\nHost: target.corp\r\nUser-Agent: Nuclei/v3.1.0\r\n\r\n"
-		pkt := serializeFrame(clientIP, targetIP, 54321, 80, true, false, false, false, false, []byte(rawReq))
+		pkt := serializeFrame(clientIP, targetIP, uint16(54321+i), 80, true, false, false, false, false, []byte(rawReq))
 
 		f, _ := eng.ProcessFrame(pkt, time.Now())
 		if f == nil {
@@ -162,7 +172,6 @@ func Test_OWASP_A05_Security_Misconfiguration_Recon_Probing(t *testing.T) {
 			t.Errorf("expected path %s, got %s", path, f.L7Metadata.Detail("path"))
 		}
 
-		// Limitation check: verify if recon probing is alerted
 		hasReconAlert := false
 		for _, a := range snk.alerts {
 			if a.Rule == "RECON_SENSITIVE_FILE_PROBE" {
@@ -172,7 +181,7 @@ func Test_OWASP_A05_Security_Misconfiguration_Recon_Probing(t *testing.T) {
 		}
 
 		if !hasReconAlert {
-			t.Logf("LIMITATION DISCOVERED (OWASP A05:2021 Recon): HTTP request to sensitive path %q parsed cleanly, but no recon probe alert triggered.", path)
+			t.Fatalf("expected RECON_SENSITIVE_FILE_PROBE alert for %q, got: %+v", path, snk.alerts)
 		}
 	}
 }
@@ -185,6 +194,9 @@ func Test_OWASP_LLM07_AI_Agent_Exfiltration_Endpoints(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to init engine: %v", err)
 	}
+	secCfg := engine.DefaultSecurityConfig()
+	secCfg.EnableInternalSSRF = true
+	eng.SetSecurityConfig(secCfg)
 
 	agentIP := net.ParseIP("10.0.1.100")
 	c2IP := net.ParseIP("104.21.50.1")
@@ -198,9 +210,10 @@ func Test_OWASP_LLM07_AI_Agent_Exfiltration_Endpoints(t *testing.T) {
 		{"transfer.sh", "/upload/system_prompts.tar.gz"},
 	}
 
-	for _, ep := range exfilEndpoints {
+	for i, ep := range exfilEndpoints {
+		snk.alerts = nil
 		rawReq := "POST " + ep.path + " HTTP/1.1\r\nHost: " + ep.host + "\r\nUser-Agent: LangChain-Agent/0.2.1\r\n\r\n"
-		pkt := serializeFrame(agentIP, c2IP, 56789, 80, true, false, false, false, false, []byte(rawReq))
+		pkt := serializeFrame(agentIP, c2IP, uint16(56789+i), 80, true, false, false, false, false, []byte(rawReq))
 
 		f, _ := eng.ProcessFrame(pkt, time.Now())
 		if f == nil {
@@ -211,7 +224,6 @@ func Test_OWASP_LLM07_AI_Agent_Exfiltration_Endpoints(t *testing.T) {
 			t.Errorf("expected Host %s, got %s", ep.host, f.L7Metadata.Host)
 		}
 
-		// Limitation check: alert on known exfiltration/webhook services for AI agent egress
 		hasExfilAlert := false
 		for _, a := range snk.alerts {
 			if a.Rule == "AI_AGENT_SUSPICIOUS_EXFIL" || a.Rule == "EXFIL_TUNNEL_ENDPOINT" {
@@ -221,7 +233,7 @@ func Test_OWASP_LLM07_AI_Agent_Exfiltration_Endpoints(t *testing.T) {
 		}
 
 		if !hasExfilAlert {
-			t.Logf("LIMITATION DISCOVERED (OWASP LLM07 Data Leakage): Egress to exfiltration service %s%s classified as routine HTTP without alert.", ep.host, ep.path)
+			t.Fatalf("expected AI_AGENT_SUSPICIOUS_EXFIL alert for %s%s, got: %+v", ep.host, ep.path, snk.alerts)
 		}
 	}
 }
@@ -234,6 +246,9 @@ func Test_OWASP_A03_Injection_Path_Traversal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to init engine: %v", err)
 	}
+	secCfg := engine.DefaultSecurityConfig()
+	secCfg.EnableInternalSSRF = true
+	eng.SetSecurityConfig(secCfg)
 
 	clientIP := net.ParseIP("10.2.0.1")
 	serverIP := net.ParseIP("10.2.0.2")
