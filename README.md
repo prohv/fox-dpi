@@ -200,6 +200,17 @@ During live capture, security alerts stream directly to the terminal in real tim
 ==================================================
 ```
 
+### 3. Prometheus + Loki + Grafana Monitoring
+Fox DPI can expose a zero-alloc Prometheus `/metrics` endpoint alongside its `flows.jsonl` and `alerts.jsonl` streams:
+```bash
+# Terminal 1: Start Fox DPI with Prometheus metrics enabled
+foxdpi -i capture -headless -metrics-addr :9100
+
+# Terminal 2: Launch Prometheus + Loki + Grafana Alloy + Grafana
+docker compose -f deploy/grafana/docker-compose.yml up -d
+# Open Grafana at http://localhost:3000 (admin / foxdpi)
+```
+
 ---
 
 ## Telemetry Formats
