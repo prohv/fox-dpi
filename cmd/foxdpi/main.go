@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -33,6 +34,7 @@ func main() {
 	allowTLSPorts := flag.String("allow-tls-ports", "", "Comma-separated extra TLS ports to whitelist (e.g. 3000,9000)")
 	allowDNSPorts := flag.String("allow-dns-ports", "", "Comma-separated extra DNS ports to whitelist (e.g. 5354)")
 	alertInternalSSRF := flag.Bool("alert-internal-ssrf", false, "Emit SSRF_INTERNAL_EGRESS alerts for HTTP traffic to RFC1918/loopback IPs")
+	metricsAddr := flag.String("metrics-addr", "", "Optional HTTP listen address for Prometheus /metrics (e.g. :9100)")
 	listIfaces := flag.Bool("list", false, "List available network interfaces and exit")
 	versionFlag := flag.Bool("version", false, "Print foxdpi version and exit")
 
@@ -147,6 +149,23 @@ func main() {
 	}
 	eng.SetSecurityConfig(secCfg)
 
+	var metricsSrv *http.Server
+	if *metricsAddr != "" {
+		ln, err := net.Listen("tcp", *metricsAddr)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error starting metrics server on %s: %v\n", *metricsAddr, err)
+			_ = telemetrySink.Close()
+			os.Exit(1)
+		}
+		metricsSrv = &http.Server{
+			Handler:           eng.MetricsHandler(),
+			ReadHeaderTimeout: 5 * time.Second,
+		}
+		go func() {
+			_ = metricsSrv.Serve(ln)
+		}()
+	}
+
 	// Cooperative Signal Handling for Graceful Shutdown
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -187,6 +206,11 @@ func main() {
 
 	// Explicitly drain active flows and flush telemetry sinks
 	_ = eng.Close()
+	if metricsSrv != nil {
+		shutCtx, cancelShut := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = metricsSrv.Shutdown(shutCtx)
+		cancelShut()
+	}
 
 	if err != nil && err != context.Canceled {
 		fmt.Fprintf(os.Stderr, "[!] Engine encountered error: %v\n", err)

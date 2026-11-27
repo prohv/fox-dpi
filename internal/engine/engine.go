@@ -43,6 +43,7 @@ type Engine struct {
 	evictConfig  flow.EvictionConfig
 	secConfig    SecurityConfig
 	sink         sink.Sink
+	prom         promStats
 
 	totalPackets uint64
 	totalBytes   uint64
@@ -117,12 +118,14 @@ func (e *Engine) ProcessFrame(data []byte, ts time.Time) (*flow.Flow, error) {
 				f.SetL7Metadata(protocol.Metadata{
 					Protocol: "QUIC",
 				})
+				e.prom.recordL7("QUIC")
 				return f, nil
 			}
 
 			verdict, meta, _ := e.dispatcher.Dispatch(pkt.Payload, 17)
 			if verdict == protocol.VerdictMatched {
 				f.SetL7Metadata(meta)
+				e.prom.recordL7(meta.Protocol)
 				e.checkSecurityAlerts(f)
 			}
 		} else if pkt.Proto == 6 { // TCP (e.g. TLS, HTTP)
@@ -135,6 +138,7 @@ func (e *Engine) ProcessFrame(data []byte, ts time.Time) (*flow.Flow, error) {
 					verdict, meta, _ := e.dispatcher.Dispatch(stream, 6)
 					if verdict == protocol.VerdictMatched {
 						f.SetL7Metadata(meta)
+						e.prom.recordL7(meta.Protocol)
 						e.checkSecurityAlerts(f)
 					} else if verdict == protocol.VerdictUnknown {
 						// MITRE T1571: Non-TLS/non-HTTP protocol masquerading on port 443 (e.g. SSH)
@@ -155,6 +159,7 @@ func (e *Engine) ProcessFrame(data []byte, ts time.Time) (*flow.Flow, error) {
 				verdict, meta, _ := e.dispatcher.Dispatch(pkt.Payload, 6)
 				if verdict == protocol.VerdictMatched {
 					f.SetL7Metadata(meta)
+					e.prom.recordL7(meta.Protocol)
 					e.checkSecurityAlerts(f)
 				} else {
 					f.L7ProbeCount++
@@ -178,6 +183,7 @@ func (e *Engine) emitAlert(f *flow.Flow, rule, severity, msg string) {
 		protoStr = "UDP"
 	}
 	f.AlertEmitted = true
+	e.prom.recordAlert(rule)
 	e.sink.EmitAlert(sink.AlertEvent{
 		Timestamp: f.LastSeen,
 		Rule:      rule,
@@ -379,6 +385,9 @@ func (e *Engine) emitFlowEvent(f *flow.Flow) {
 		DurationMs:  durMs,
 		HandshakeMs: f.HandshakeRTT.Milliseconds(),
 		Details:     f.L7Metadata.DetailsMap(),
+	}
+	if f.SynAckSeen {
+		e.prom.recordHandshakeRTT(f.HandshakeRTT)
 	}
 	e.sink.EmitFlow(event)
 }
