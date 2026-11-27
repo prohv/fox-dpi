@@ -1,0 +1,96 @@
+{
+  "title": "Fox DPI — Passive L7 Observability & Threat Radar",
+  "uid": "foxdpi-observability",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": { "from": "now-15m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Packets / sec",
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "foxdpi-prometheus" },
+      "targets": [{ "expr": "rate(foxdpi_packets_total[30s])", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Throughput (Bytes / sec)",
+      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "foxdpi-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "Bps" } },
+      "targets": [{ "expr": "rate(foxdpi_bytes_total[30s])", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Active Flows",
+      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "foxdpi-prometheus" },
+      "targets": [{ "expr": "foxdpi_active_flows", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Total Security Alerts",
+      "gridPos": { "x": 18, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "foxdpi-prometheus" },
+      "targets": [{ "expr": "foxdpi_emitted_alerts_total", "refId": "A" }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "L7 Flows by Protocol",
+      "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "foxdpi-prometheus" },
+      "targets": [{
+        "expr": "sum by (protocol) (rate(foxdpi_l7_flows_total[1m]))",
+        "legendFormat": "{{protocol}}",
+        "refId": "A"
+      }]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "TCP Handshake RTT (p50 / p95 / p99)",
+      "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "foxdpi-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum(rate(foxdpi_tcp_handshake_rtt_seconds_bucket[1m])) by (le))", "legendFormat": "p50", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum(rate(foxdpi_tcp_handshake_rtt_seconds_bucket[1m])) by (le))", "legendFormat": "p95", "refId": "B" },
+        { "expr": "histogram_quantile(0.99, sum(rate(foxdpi_tcp_handshake_rtt_seconds_bucket[1m])) by (le))", "legendFormat": "p99", "refId": "C" }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Security Alerts by Rule",
+      "gridPos": { "x": 0, "y": 12, "w": 24, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "foxdpi-prometheus" },
+      "targets": [{
+        "expr": "sum by (rule, severity) (rate(foxdpi_security_alerts_total[1m])) > 0",
+        "legendFormat": "[{{severity}}] {{rule}}",
+        "refId": "A"
+      }]
+    },
+    {
+      "id": 8,
+      "type": "logs",
+      "title": "Live Security Alerts (Loki: alerts.jsonl)",
+      "gridPos": { "x": 0, "y": 19, "w": 12, "h": 9 },
+      "datasource": { "type": "loki", "uid": "foxdpi-loki" },
+      "targets": [{ "expr": "{job=\"foxdpi\", stream=\"alerts\"}", "refId": "A" }]
+    },
+    {
+      "id": 9,
+      "type": "logs",
+      "title": "Recent L7 Flows (Loki: flows.jsonl)",
+      "gridPos": { "x": 12, "y": 19, "w": 12, "h": 9 },
+      "datasource": { "type": "loki", "uid": "foxdpi-loki" },
+      "targets": [{ "expr": "{job=\"foxdpi\", stream=\"flows\"}", "refId": "A" }]
+    }
+  ]
+}

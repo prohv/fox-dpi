@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: Fox DPI
+    orgId: 1
+    folder: Fox DPI
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards

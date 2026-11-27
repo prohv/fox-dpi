@@ -1,0 +1,17 @@
+local.file_match "foxdpi_logs" {
+  path_targets = [
+    { "__path__" = "/var/log/foxdpi/alerts.jsonl", "job" = "foxdpi", "stream" = "alerts" },
+    { "__path__" = "/var/log/foxdpi/flows.jsonl",  "job" = "foxdpi", "stream" = "flows" },
+  ]
+}
+
+loki.source.file "foxdpi_tail" {
+  targets    = local.file_match.foxdpi_logs.targets
+  forward_to = [loki.write.local_loki.receiver]
+}
+
+loki.write "local_loki" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
