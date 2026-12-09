@@ -17,27 +17,48 @@ func (d *TLSDissector) Name() string {
 
 // Inspect parses record and handshake headers, skips length vectors, and decodes SNI TLVs.
 func (d *TLSDissector) Inspect(payload []byte) (Verdict, Metadata, error) {
-	// Must have at least TLS record header (5 bytes) + Handshake header (4 bytes)
-	if len(payload) < 9 {
+	// Must have at least TLS record header (5 bytes)
+	if len(payload) < 5 {
 		if len(payload) >= 1 && payload[0] == 0x16 {
 			return VerdictNeedMoreData, Metadata{}, nil
 		}
 		return VerdictUnknown, Metadata{}, nil
 	}
 
-	// Byte 0 must be Handshake (0x16) and Byte 1 must be SSL 3.0 / TLS 1.X (0x03)
-	if payload[0] != 0x16 || payload[1] != 0x03 {
+	// Byte 0: TLS ContentType (0x14=CCS, 0x15=Alert, 0x16=Handshake, 0x17=AppData)
+	// Byte 1-2: SSL 3.0 / TLS 1.X (0x03 0x00..0x04)
+	contentType := payload[0]
+	if !IsTLSRecordHeader(payload) {
 		return VerdictUnknown, Metadata{}, nil
 	}
 
 	recordLen := int(binary.BigEndian.Uint16(payload[3:5]))
+	if recordLen == 0 || recordLen > 18432 {
+		return VerdictUnknown, Metadata{}, nil
+	}
+
+	// Non-ClientHello TLS record (e.g., mid-stream Application Data 0x17, ServerHello 0x16+0x02, Alert 0x15, CCS 0x14)
+	if contentType != 0x16 {
+		return VerdictMatched, Metadata{
+			Protocol: "TLS",
+			Version:  tlsRecordVersion(payload[2]),
+		}, nil
+	}
+
+	if len(payload) < 9 {
+		return VerdictNeedMoreData, Metadata{}, nil
+	}
+
 	if len(payload) < 5+recordLen {
 		return VerdictNeedMoreData, Metadata{}, nil
 	}
 
-	// Byte 5 must be HandshakeType ClientHello (0x01)
+	// Non-ClientHello handshake record (e.g., ServerHello 0x02, Certificate 0x0b)
 	if payload[5] != 0x01 {
-		return VerdictUnknown, Metadata{}, nil
+		return VerdictMatched, Metadata{
+			Protocol: "TLS",
+			Version:  tlsRecordVersion(payload[2]),
+		}, nil
 	}
 
 	clientVerMajor := payload[9]
@@ -145,4 +166,32 @@ func (d *TLSDissector) Inspect(payload []byte) (Verdict, Metadata, error) {
 		SNI:      "none",
 		Version:  versionStr,
 	}, nil
+}
+
+// IsTLSRecordHeader reports whether payload begins with a 5-byte TLS record header
+// (ContentType 0x14..0x17 and legacy version 0x03 0x00..0x04).
+func IsTLSRecordHeader(payload []byte) bool {
+	if len(payload) < 5 {
+		return false
+	}
+	ct := payload[0]
+	if ct < 0x14 || ct > 0x17 {
+		return false
+	}
+	return payload[1] == 0x03 && payload[2] <= 0x04
+}
+
+func tlsRecordVersion(minor byte) string {
+	switch minor {
+	case 0:
+		return "SSL 3.0"
+	case 1:
+		return "TLS 1.0"
+	case 2:
+		return "TLS 1.1"
+	case 3, 4:
+		return "TLS 1.2/1.3"
+	default:
+		return "TLS"
+	}
 }

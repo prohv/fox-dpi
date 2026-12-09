@@ -300,7 +300,7 @@ func (m Model) renderHeader() string {
 		boxWidth = 40
 	}
 
-	brand := StyleBrand.Render("🦊 FOX DPI")
+	brand := "🦊 " + StyleBrand.Render("FOX DPI")
 
 	var status string
 	if m.paused {

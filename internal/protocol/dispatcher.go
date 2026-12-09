@@ -34,10 +34,10 @@ func (d *Dispatcher) Dispatch(payload []byte, proto uint8) (Verdict, Metadata, e
 	// TCP Path: Evaluate TLS and HTTP via magic prefix
 	if proto == 6 {
 		// 1. Fast-Path: Zero-offset check (99% of normal traffic, 1-cycle check)
-		if payload[0] == 0x16 {
-			if len(payload) >= 2 && payload[1] == 0x03 {
-				return d.tls.Inspect(payload)
-			}
+		if IsTLSRecordHeader(payload) {
+			return d.tls.Inspect(payload)
+		}
+		if payload[0] == 0x16 && (len(payload) == 1 || payload[1] == 0x03) {
 			return VerdictNeedMoreData, Metadata{}, nil
 		}
 

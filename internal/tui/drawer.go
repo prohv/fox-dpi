@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"fox-dpi/internal/sink"
@@ -115,8 +116,13 @@ func (m Model) formatFlowDetails(f sink.FlowEvent, width int) string {
 	// L7 Specific metadata details
 	if len(f.Details) > 0 {
 		lines = append(lines, "", StyleKeyHint.Render("─ L7 Metadata ────────────────"))
-		for k, v := range f.Details {
-			appendField(k, v)
+		keys := make([]string, 0, len(f.Details))
+		for k := range f.Details {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			appendField(k, f.Details[k])
 		}
 	}
 

@@ -141,10 +141,14 @@ func (e *Engine) ProcessFrame(data []byte, ts time.Time) (*flow.Flow, error) {
 						e.prom.recordL7(meta.Protocol)
 						e.checkSecurityAlerts(f)
 					} else if verdict == protocol.VerdictUnknown {
-						// MITRE T1571: Non-TLS/non-HTTP protocol masquerading on port 443 (e.g. SSH)
+						// MITRE T1571: Non-TLS/non-HTTP protocol masquerading on port 443 (e.g. SSH).
+						// Only alert on flows whose TCP SYN start was observed, or on unmistakable cleartext
+						// banners when captured mid-stream, to avoid false positives on mid-record TLS ciphertext.
 						if !f.AlertEmitted && (pkt.DstPort == 443 || pkt.SrcPort == 443) && len(stream) >= 32 {
-							e.emitAlert(f, "ANOMALOUS_NON_TLS_PORT_443", "HIGH",
-								"Non-TLS protocol traffic detected on HTTPS port 443")
+							if f.SynSeen || isCleartextNonTLSBanner(stream) {
+								e.emitAlert(f, "ANOMALOUS_NON_TLS_PORT_443", "HIGH",
+									"Non-TLS protocol traffic detected on HTTPS port 443")
+							}
 						}
 						if len(stream) >= 512 {
 							// Free reassembly buffer at 512B, then allow bounded stateless packet re-sampling
@@ -485,5 +489,24 @@ func (e *Engine) ActiveFlows(max int) []sink.FlowEvent {
 		return events[i].Timestamp.After(events[j].Timestamp)
 	})
 	return events
+}
+
+// isCleartextNonTLSBanner reports whether stream starts with printable ASCII (e.g., SSH/SMTP/FTP banners),
+// distinguishing cleartext non-TLS protocols on port 443 from mid-record encrypted TLS ciphertext.
+func isCleartextNonTLSBanner(stream []byte) bool {
+	n := len(stream)
+	if n > 16 {
+		n = 16
+	}
+	if n < 8 {
+		return false
+	}
+	for i := 0; i < n; i++ {
+		b := stream[i]
+		if (b < 0x20 || b > 0x7e) && b != '\r' && b != '\n' && b != '\t' {
+			return false
+		}
+	}
+	return true
 }
 

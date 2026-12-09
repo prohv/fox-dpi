@@ -13,9 +13,6 @@ func (m Model) renderGraphsView(maxRows int) string {
 	boxWidth := m.width - 2
 	var lines []string
 
-	title := StyleBrand.Render(" 📊 TRAFFIC ANALYTICS & DISTRIBUTION ")
-	lines = append(lines, title, "")
-
 	// 1. Protocol Distribution Horizontal Bars
 	totalFlows := m.cachedStats.TLSFlows + m.cachedStats.HTTPFlows + m.cachedStats.DNSFlows + m.cachedStats.OtherFlows
 	lines = append(lines, StyleKeyHint.Render("─ Protocol Distribution ─────────────────────────────────"))
