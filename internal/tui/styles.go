@@ -94,6 +94,10 @@ var (
 			Bold(true).
 			Foreground(ColorCyan)
 
+	StyleBadgeQUIC = lipgloss.NewStyle().
+			Bold(true).
+			Foreground(ColorGreen)
+
 	StyleBadgeHTTP = lipgloss.NewStyle().
 			Bold(true).
 			Foreground(ColorPeach)

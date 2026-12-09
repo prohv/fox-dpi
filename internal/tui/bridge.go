@@ -14,6 +14,7 @@ type BridgeStats struct {
 	ActiveFlows  int
 	TotalAlerts  uint64
 	TLSFlows     uint64
+	QUICFlows    uint64
 	HTTPFlows    uint64
 	DNSFlows     uint64
 	OtherFlows   uint64
@@ -45,6 +46,7 @@ type EventBridge struct {
 
 	// Distribution aggregations
 	tlsFlows   uint64
+	quicFlows  uint64
 	httpFlows  uint64
 	dnsFlows   uint64
 	otherFlows uint64
@@ -102,6 +104,8 @@ func (b *EventBridge) EmitFlow(event sink.FlowEvent) {
 	switch event.L7Protocol {
 	case "TLS":
 		b.tlsFlows++
+	case "QUIC":
+		b.quicFlows++
 	case "HTTP":
 		b.httpFlows++
 	case "DNS":
@@ -227,6 +231,7 @@ func (b *EventBridge) BridgeSnapshot(totalPkts, totalBytes uint64, activeFlows i
 		ActiveFlows:       activeFlows,
 		TotalAlerts:       uint64(b.alertCount),
 		TLSFlows:          b.tlsFlows,
+		QUICFlows:         b.quicFlows,
 		HTTPFlows:         b.httpFlows,
 		DNSFlows:          b.dnsFlows,
 		OtherFlows:        b.otherFlows,

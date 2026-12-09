@@ -14,7 +14,7 @@ func (m Model) renderGraphsView(maxRows int) string {
 	var lines []string
 
 	// 1. Protocol Distribution Horizontal Bars
-	totalFlows := m.cachedStats.TLSFlows + m.cachedStats.HTTPFlows + m.cachedStats.DNSFlows + m.cachedStats.OtherFlows
+	totalFlows := m.cachedStats.TLSFlows + m.cachedStats.QUICFlows + m.cachedStats.HTTPFlows + m.cachedStats.DNSFlows + m.cachedStats.OtherFlows
 	lines = append(lines, StyleKeyHint.Render("─ Protocol Distribution ─────────────────────────────────"))
 
 	renderProtoBar := func(name string, count uint64, style lipgloss.Style) string {
@@ -36,6 +36,7 @@ func (m Model) renderGraphsView(maxRows int) string {
 	}
 
 	lines = append(lines, renderProtoBar("TLS", m.cachedStats.TLSFlows, StyleBadgeTLS))
+	lines = append(lines, renderProtoBar("QUIC", m.cachedStats.QUICFlows, StyleBadgeQUIC))
 	lines = append(lines, renderProtoBar("HTTP", m.cachedStats.HTTPFlows, StyleBadgeHTTP))
 	lines = append(lines, renderProtoBar("DNS", m.cachedStats.DNSFlows, StyleBadgeDNS))
 	lines = append(lines, renderProtoBar("OTHER", m.cachedStats.OtherFlows, StyleBadgeOther))

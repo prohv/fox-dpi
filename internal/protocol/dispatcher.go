@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"bytes"
+	"encoding/binary"
 )
 
 // Dispatcher coordinates protocol parsers using fast magic-byte prefix matching.
@@ -26,13 +27,19 @@ func (d *Dispatcher) Dispatch(payload []byte, proto uint8) (Verdict, Metadata, e
 		return VerdictUnknown, Metadata{}, nil
 	}
 
-	// UDP Path: Evaluate DNS
+	// UDP Path: Evaluate DNS, STUN, DHCP, SSDP
 	if proto == 17 {
-		return d.dns.Inspect(payload)
+		if v, m, err := d.dns.Inspect(payload); v != VerdictUnknown {
+			return v, m, err
+		}
+		return inspectExtraUDP(payload)
 	}
 
-	// TCP Path: Evaluate TLS and HTTP via magic prefix
+	// TCP Path: Evaluate TLS, HTTP, and SSH via magic prefix
 	if proto == 6 {
+		if bytes.HasPrefix(payload, []byte("SSH-")) {
+			return VerdictMatched, Metadata{Protocol: "SSH"}, nil
+		}
 		// 1. Fast-Path: Zero-offset check (99% of normal traffic, 1-cycle check)
 		if IsTLSRecordHeader(payload) {
 			return d.tls.Inspect(payload)
@@ -74,6 +81,27 @@ func (d *Dispatcher) Dispatch(payload []byte, proto uint8) (Verdict, Metadata, e
 				}
 			}
 		}
+	}
+
+	return VerdictUnknown, Metadata{}, nil
+}
+
+func inspectExtraUDP(payload []byte) (Verdict, Metadata, error) {
+	// STUN / WebRTC (RFC 5389): 20+ bytes, top 2 bits 00, magic cookie 0x2112A442 at offset 4..8
+	if len(payload) >= 20 && (payload[0]&0xC0) == 0 && binary.BigEndian.Uint32(payload[4:8]) == 0x2112A442 {
+		return VerdictMatched, Metadata{Protocol: "STUN"}, nil
+	}
+
+	// DHCP (BOOTP): 240+ bytes, op 1 or 2, magic cookie 0x63825363 at offset 236..240
+	if len(payload) >= 240 && (payload[0] == 1 || payload[0] == 2) && binary.BigEndian.Uint32(payload[236:240]) == 0x63825363 {
+		return VerdictMatched, Metadata{Protocol: "DHCP"}, nil
+	}
+
+	// SSDP / UPnP (UDP:1900): M-SEARCH, NOTIFY, or HTTP/1.1 200 OK
+	if bytes.HasPrefix(payload, []byte("M-SEARCH ")) ||
+		bytes.HasPrefix(payload, []byte("NOTIFY ")) ||
+		bytes.HasPrefix(payload, []byte("HTTP/1.1 200 OK")) {
+		return VerdictMatched, Metadata{Protocol: "SSDP"}, nil
 	}
 
 	return VerdictUnknown, Metadata{}, nil

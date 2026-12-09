@@ -127,6 +127,13 @@ func (e *Engine) ProcessFrame(data []byte, ts time.Time) (*flow.Flow, error) {
 				f.SetL7Metadata(meta)
 				e.prom.recordL7(meta.Protocol)
 				e.checkSecurityAlerts(f)
+			} else if (pkt.DstPort == 123 || pkt.SrcPort == 123) && len(pkt.Payload) >= 48 {
+				// NTP (UDP:123): mode 3 (client), 4 (server), or 5 (broadcast)
+				mode := pkt.Payload[0] & 0x07
+				if mode >= 3 && mode <= 5 {
+					f.SetL7Metadata(protocol.Metadata{Protocol: "NTP"})
+					e.prom.recordL7("NTP")
+				}
 			}
 		} else if pkt.Proto == 6 { // TCP (e.g. TLS, HTTP)
 			if f.L7ProbeCount == 0 {
@@ -221,6 +228,13 @@ func (e *Engine) checkSecurityAlerts(f *flow.Flow) {
 	if f.L7Metadata.PaddingOffset > 0 {
 		e.emitAlert(f, "PROTOCOL_PADDING_EVASION", "HIGH",
 			fmt.Sprintf("Protocol padding detected: %d junk bytes prepended before %s payload", f.L7Metadata.PaddingOffset, f.L7Metadata.Protocol))
+		return
+	}
+
+	// Rule 0.5: Non-TLS protocol (e.g. SSH) masquerading on HTTPS port 443 (MITRE T1571)
+	if f.L7Metadata.Protocol == "SSH" && (f.InitiatorPort == 443 || respPort == 443) {
+		e.emitAlert(f, "ANOMALOUS_NON_TLS_PORT_443", "HIGH",
+			"Non-TLS protocol traffic detected on HTTPS port 443")
 		return
 	}
 
