@@ -3,7 +3,7 @@
   "version": "0.1.5",
   "description": "High-Performance Passive Layer 7 Deep Packet Inspection Engine in Go",
   "bin": {
-    "foxdpi": "./bin/foxdpi.js"
+    "foxdpi": "bin/foxdpi.js"
   },
   "scripts": {
     "postinstall": "node ./scripts/install.js",
