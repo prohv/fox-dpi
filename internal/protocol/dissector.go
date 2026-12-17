@@ -24,6 +24,8 @@ var (
 // Standard attributes are stored in typed fields to achieve 100% zero-allocation inspection.
 type Metadata struct {
 	Protocol      string
+	JA4           string
+	ECH           bool
 	Host          string
 	Method        string
 	Path          string
@@ -40,6 +42,8 @@ type Metadata struct {
 // Detail retrieves a metadata property without allocating a map.
 func (m Metadata) Detail(key string) string {
 	switch key {
+	case "ja4":
+		return m.JA4
 	case "method":
 		return m.Method
 	case "path":
@@ -69,10 +73,23 @@ func (m Metadata) Detail(key string) string {
 
 // DetailsMap constructs a map representation for asynchronous sink telemetry.
 func (m Metadata) DetailsMap() map[string]string {
+	return m.EventDetails(0)
+}
+
+// EventDetails reserves space for enrichment without repeatedly growing a
+// small map. Metadata maps are read-only and may be shared by DNS flows.
+func (m Metadata) EventDetails(capacity int) map[string]string {
+	d := make(map[string]string, capacity)
 	if m.Details != nil {
-		return maps.Clone(m.Details)
+		maps.Copy(d, m.Details)
+		return d
 	}
-	d := make(map[string]string)
+	if m.JA4 != "" {
+		d["ja4"] = m.JA4
+	}
+	if m.ECH {
+		d["ech_extension"] = "present"
+	}
 	if m.Method != "" {
 		d["method"] = m.Method
 	}

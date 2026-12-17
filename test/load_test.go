@@ -93,3 +93,63 @@ func BenchmarkOfflineFile(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkInspectionModes keeps transport mix and output identical across
+// feature switches. Each iteration parses fresh ClientHellos and drains events.
+func BenchmarkInspectionModes(b *testing.B) {
+	src, dst := net.ParseIP("192.0.2.1"), net.ParseIP("198.51.100.2")
+	var frames [][]byte
+	for i := 0; i < 100; i++ {
+		port := uint16(30000 + i)
+		host := fmt.Sprintf("app-%d.example.test", i)
+		hello := buildTestTLSClientHello(host)
+		frames = append(frames, serializeTCPWithSeq(src, dst, port, 443, 100, true, false, hello))
+		for j := 0; j < 19; j++ {
+			frames = append(frames, serializeTCPWithSeq(src, dst, port, 443, uint32(100+len(hello)+j*256), true, false, make([]byte, 256)))
+		}
+	}
+	for _, mode := range []string{"default", "timeline", "fingerprints", "behavior", "all"} {
+		b.Run(mode, func(b *testing.B) {
+			e, err := engine.NewEngine(layers.LinkTypeEthernet, flow.DefaultEvictionConfig())
+			if err != nil {
+				b.Fatal(err)
+			}
+			if mode == "timeline" {
+				e.EnableTimeline(nil)
+			}
+			if mode == "fingerprints" || mode == "all" {
+				e.EnableFingerprints()
+			}
+			if mode == "behavior" || mode == "all" {
+				var rules *engine.Rules
+				if mode == "all" {
+					rules = &engine.Rules{Version: 1, Rules: []engine.Rule{{ID: "CONTROL", Protocol: "TLS", Domain: "absent.test", Severity: "INFO"}}}
+				}
+				if err = e.EnableAnalysis(rules, true, ""); err != nil {
+					b.Fatal(err)
+				}
+			}
+			ts := time.Unix(1700000000, 0)
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				for _, pkt := range frames {
+					f, err := e.ProcessFrame(pkt, ts)
+					if err != nil || !f.L7Identified {
+						b.Fatal("missing TLS", err)
+					}
+				}
+				// The benchmark uses the no-op sink, whose Close leaves counters intact.
+				if err := e.Close(); err != nil {
+					b.Fatal(err)
+				}
+				ts = ts.Add(time.Second)
+			}
+			b.StopTimer()
+			m := e.Metrics()
+			if m.EmittedFlows != uint64(100*b.N) || m.EmittedAlerts != 0 || m.DropPackets != 0 {
+				b.Fatal(m)
+			}
+			b.ReportMetric(float64(len(frames)*b.N)/b.Elapsed().Seconds(), "frames/s")
+		})
+	}
+}

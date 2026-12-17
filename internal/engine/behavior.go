@@ -137,11 +137,13 @@ func (b *baseline) score(f *flow.Flow, d map[string]string) (bool, bool) {
 		vals = vals[1:]
 	}
 	var sizes [32]uint64
-	unique := map[string]bool{}
+	var hosts [32]string
 	for i, s := range vals {
 		sizes[i] = s.Bytes
-		unique[s.Destination] = true
+		hosts[i] = s.Destination
 	}
+	slices.Sort(hosts[:len(vals)])
+	unique := slices.Compact(hosts[:len(vals)])
 	n := len(vals)
 	d["prior_flows"] = strconv.Itoa(n)
 	d["prior_destinations"] = strconv.Itoa(len(unique))
@@ -152,7 +154,7 @@ func (b *baseline) score(f *flow.Flow, d map[string]string) (bool, bool) {
 	if n >= 8 {
 		slices.Sort(sizes[:n])
 		median := sizes[n/2]
-		novel = !unique[dest]
+		novel = !slices.Contains(unique, dest)
 		d["new_destination"] = strconv.FormatBool(novel)
 		d["median_src_bytes"] = strconv.FormatUint(median, 10)
 		unusual = novel && f.ClientBytes >= 1<<20 && f.ClientBytes/8 > median

@@ -134,7 +134,7 @@ func (r *Rule) matches(f *flow.Flow, novel bool) bool {
 	m := f.L7Metadata
 	if r.Protocol != "" && r.Protocol != m.Protocol || r.Port != 0 && r.Port != f.ResponderPort() ||
 		r.prefix.IsValid() && !r.prefix.Contains(f.ResponderIP()) || r.MinBytes > f.ClientBytes ||
-		r.JA4 != "" && m.Details["ja4"] != r.JA4 || r.Novel && !novel {
+		r.JA4 != "" && m.JA4 != r.JA4 || r.Novel && !novel {
 		return false
 	}
 	if r.Process != "" && (f.Observation == nil || f.Observation.Status != "matched" || !strings.EqualFold(r.Process, f.Observation.Name)) {

@@ -45,7 +45,11 @@ func (e *Engine) observe(f *flow.Flow) {
 }
 
 func eventDetails(f *flow.Flow) map[string]string {
-	d := f.L7Metadata.DetailsMap()
+	capacity := 0
+	if f.Observation != nil {
+		capacity = 14
+	}
+	d := f.L7Metadata.EventDetails(capacity)
 	if path, ok := d["path"]; ok {
 		if base, _, found := strings.Cut(path, "?"); found {
 			d["path"] = base + "?[redacted]"

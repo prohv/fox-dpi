@@ -129,7 +129,7 @@ func (e *Engine) ProcessFrame(data []byte, ts time.Time) (*flow.Flow, error) {
 					}
 					f.SetL7Metadata(m)
 					f.L7ProbeCount++
-					f.L7Bypass = m.Details["ja4"] != "" || f.L7ProbeCount >= 4
+					f.L7Bypass = m.JA4 != "" || f.L7ProbeCount >= 4
 					return f, nil
 				}
 				if f.L7Metadata.Protocol == "QUIC" {

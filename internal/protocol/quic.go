@@ -197,6 +197,7 @@ func (q *QUICInspector) Inspect(packet []byte, ts time.Time, flowID string) (Met
 				hello := q.crypto(flowID+":"+string(packet[1:5])+string(dcid), data, ts)
 				if meta, ok := clientMetadata(hello, 'q'); ok {
 					meta.Protocol = "QUIC"
+					meta.Details = meta.DetailsMap()
 					meta.Details["quic_version"] = m.Version
 					meta.Details["confidence"] = "authenticated_initial"
 					return meta, true
