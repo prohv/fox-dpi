@@ -6,6 +6,7 @@ import (
 	"fox-dpi/internal/flow"
 	"fox-dpi/internal/owner"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -45,6 +46,11 @@ func (e *Engine) observe(f *flow.Flow) {
 
 func eventDetails(f *flow.Flow) map[string]string {
 	d := f.L7Metadata.DetailsMap()
+	if path, ok := d["path"]; ok {
+		if base, _, found := strings.Cut(path, "?"); found {
+			d["path"] = base + "?[redacted]"
+		}
+	}
 	if o := f.Observation; o != nil {
 		d["flow_id"] = o.ID
 		if f.L7Metadata.Host != "" {

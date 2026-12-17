@@ -83,3 +83,47 @@ func FuzzRuleDecoder(f *testing.F) {
 	f.Add("version: 1\nrules: []")
 	f.Fuzz(func(t *testing.T, s string) { _, _ = parseRules(strings.NewReader(s)) })
 }
+
+// Same remote support service, different inventory context. A shared cloud
+// endpoint alone must never be treated as proof of unauthorized administration.
+func TestRemoteSupportAndCloudControls(t *testing.T) {
+	rules, err := parseRules(strings.NewReader("version: 1\nrules:\n  - id: REVIEW_SUPPORT\n    severity: INFO\n    process: helper.exe\n    domain: remote.example.test\n    cooldown: 1h\n  - id: REVIEW_UPLOAD\n    severity: WARN\n    domain: storage.example.test\n    min_bytes: 1048576\n    novel: true\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{sink: sink.NewNoopSink()}
+	if err = e.EnableAnalysis(rules, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	f := &flow.Flow{InitiatorIP: netip.MustParseAddr("192.0.2.2"), Observation: &flow.Observation{Name: "support.exe", Status: "matched", LocalFirst: true}, ClientBytes: 8192, LastSeen: time.Unix(1, 0)}
+	f.L7Metadata.Host = "remote.example.test"
+	run := func() { f.LastSeen = f.LastSeen.Add(time.Second); e.analyze(f, eventDetails(f)) }
+	run()
+	f.Observation.Name = "helper.exe"
+	f.Observation.Status = "ambiguous"
+	run()
+	if e.sink.Stats().EmittedAlerts != 0 {
+		t.Fatal("approved or ambiguous owner")
+	}
+	f.Observation.Status = "matched"
+	run()
+	run()
+	if e.sink.Stats().EmittedAlerts != 1 {
+		t.Fatal("support review or cooldown")
+	}
+	f.Observation.Name = "editor.exe"
+	f.L7Metadata.Host = "sync.example.test"
+	for i := 0; i < 10; i++ {
+		run()
+	}
+	f.ClientBytes = 8 << 20
+	run()
+	if e.sink.Stats().EmittedAlerts != 1 {
+		t.Fatal("known sync")
+	}
+	f.L7Metadata.Host = "storage.example.test"
+	run()
+	if e.sink.Stats().EmittedAlerts != 3 {
+		t.Fatal("missing independent volume and rule findings")
+	}
+}

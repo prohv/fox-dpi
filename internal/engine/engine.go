@@ -172,10 +172,10 @@ func (e *Engine) ProcessFrame(data []byte, ts time.Time) (*flow.Flow, error) {
 						e.checkSecurityAlerts(f)
 					} else if verdict == protocol.VerdictUnknown {
 						// MITRE T1571: Non-TLS/non-HTTP protocol masquerading on port 443 (e.g. SSH).
-						// Only alert on flows whose TCP SYN start was observed, or on unmistakable cleartext
-						// banners when captured mid-stream, to avoid false positives on mid-record TLS ciphertext.
+						// Require cleartext evidence even after SYN. Missing records can leave only
+						// random ciphertext, which cannot identify the application protocol.
 						if (!f.AlertEmitted || e.analysis != nil) && (pkt.DstPort == 443 || pkt.SrcPort == 443) && len(stream) >= 32 {
-							if f.SynSeen || isCleartextNonTLSBanner(stream) {
+							if isCleartextNonTLSBanner(stream) {
 								e.emitAlert(f, "ANOMALOUS_NON_TLS_PORT_443", "HIGH",
 									"Non-TLS protocol traffic detected on HTTPS port 443")
 							}
@@ -294,7 +294,7 @@ func (e *Engine) checkSecurityAlerts(f *flow.Flow) {
 
 		if dupHost := f.L7Metadata.DuplicateHost; dupHost != "" {
 			e.emitAlert(f, "HTTP_DUPLICATE_HOST", "WARN",
-				fmt.Sprintf("HTTP request smuggling detected: duplicate Host header (%s vs %s)", f.L7Metadata.Host, dupHost))
+				fmt.Sprintf("Ambiguous HTTP request: duplicate Host header (%s vs %s)", f.L7Metadata.Host, dupHost))
 			if e.analysis == nil {
 				return
 			}
@@ -364,7 +364,7 @@ func (e *Engine) checkSecurityAlerts(f *flow.Flow) {
 	}
 
 	// Rule 3: DNS Tunneling Exfiltration via High-Entropy QNAME (MITRE T1071.004)
-	if f.L7Metadata.Protocol == "DNS" && f.L7Metadata.Host != "" {
+	if f.L7Metadata.Protocol == "DNS" && f.L7Metadata.Role == "query" && f.L7Metadata.Host != "" {
 		host := f.L7Metadata.Host
 		firstDot := strings.IndexByte(host, '.')
 		sublabel := host
@@ -376,14 +376,14 @@ func (e *Engine) checkSecurityAlerts(f *flow.Flow) {
 			entropy := protocol.FastShannonEntropy(sublabel)
 			if entropy > 4.2 {
 				e.emitAlert(f, "DNS_TUNNELING_EXFILTRATION", "HIGH",
-					fmt.Sprintf("DNS tunneling exfiltration detected in subdomain: entropy %.2f bits/byte (length %d)", entropy, len(sublabel)))
+					fmt.Sprintf("Unusually long high-entropy DNS label: entropy %.2f bits/byte (length %d)", entropy, len(sublabel)))
 				return
 			}
 		}
 	}
 
 	// Rule 4: DNS on non-standard port (not standard DNS 53, DoT 853, and not LAN multicast 5353 mDNS / 5355 LLMNR)
-	if f.L7Metadata.Protocol == "DNS" && !e.secConfig.StandardDNSPorts.Has(respPort) {
+	if f.L7Metadata.Protocol == "DNS" && f.L7Metadata.Role == "query" && !e.secConfig.StandardDNSPorts.Has(respPort) {
 		e.emitAlert(f, "ANOMALOUS_DNS_PORT", "INFO",
 			fmt.Sprintf("DNS traffic detected on non-standard port %d", respPort))
 		return
@@ -397,35 +397,41 @@ func isInternalIP(addr netip.Addr) bool {
 
 // hasSensitiveQueryParam scans HTTP query parameters for cleartext secrets without heap allocations.
 func hasSensitiveQueryParam(path string) bool {
-	qIdx := strings.IndexByte(path, '?')
-	if qIdx == -1 {
-		return false
+	_, query, _ := strings.Cut(path, "?")
+	for query != "" {
+		var pair string
+		pair, query, _ = strings.Cut(query, "&")
+		k, v, _ := strings.Cut(pair, "=")
+		if v == "" {
+			continue
+		}
+		for _, key := range []string{"api_key", "apikey", "token", "access_token", "refresh_token", "password", "secret", "bearer"} {
+			if strings.EqualFold(k, key) {
+				return true
+			}
+		}
 	}
-	query := path[qIdx+1:]
-	return strings.Contains(query, "api_key=") ||
-		strings.Contains(query, "apikey=") ||
-		strings.Contains(query, "token=") ||
-		strings.Contains(query, "password=") ||
-		strings.Contains(query, "secret=") ||
-		strings.Contains(query, "bearer=")
+	return false
 }
 
-// isReconProbePath checks for common exposed config/actuator probing paths without heap allocations.
 func isReconProbePath(path string) bool {
-	return strings.HasPrefix(path, "/.env") ||
-		strings.HasPrefix(path, "/.git/config") ||
-		strings.HasPrefix(path, "/actuator/env") ||
-		strings.HasPrefix(path, "/actuator/heapdump") ||
-		strings.HasPrefix(path, "/wp-config.php")
+	path, _, _ = strings.Cut(path, "?")
+	switch path {
+	case "/.env", "/.git/config", "/actuator/env", "/actuator/heapdump", "/wp-config.php":
+		return true
+	}
+	return strings.HasPrefix(path, "/.env.") || strings.HasPrefix(path, "/wp-config.php.")
 }
 
-// isExfilWebhookHost matches known disposable webhook/tunneling domains without heap allocations.
 func isExfilWebhookHost(host string) bool {
-	return host == "webhook.site" ||
-		host == "requestbin.net" ||
-		host == "transfer.sh" ||
-		strings.HasSuffix(host, ".ngrok-free.app") ||
-		host == "ngrok-free.app"
+	host = strings.TrimSuffix(host, ".")
+	for _, name := range []string{"webhook.site", "requestbin.net", "transfer.sh", "ngrok-free.app"} {
+		if strings.EqualFold(host, name) {
+			return true
+		}
+	}
+	const suffix = ".ngrok-free.app"
+	return len(host) > len(suffix) && strings.EqualFold(host[len(host)-len(suffix):], suffix)
 }
 
 func (e *Engine) emitFlowEvent(f *flow.Flow) {

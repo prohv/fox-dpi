@@ -3,6 +3,7 @@ package sink
 import (
 	"bufio"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -188,14 +189,15 @@ func (r *rotatingWriter) Close() error {
 
 // FileSink manages asynchronous telemetry streams with batched file writes and rotation.
 type FileSink struct {
-	cfg          FileSinkConfig
-	flowChan     chan FlowEvent
-	alertChan    chan AlertEvent
-	flowsWriter  *rotatingWriter
-	alertsWriter *rotatingWriter
-	stats        AtomicStats
-	workersWg    sync.WaitGroup
-	closed       uint32
+	cfg               FileSinkConfig
+	flowChan          chan FlowEvent
+	alertChan         chan AlertEvent
+	flowsWriter       *rotatingWriter
+	alertsWriter      *rotatingWriter
+	stats             AtomicStats
+	workersWg         sync.WaitGroup
+	flowErr, alertErr error
+	closed            uint32
 }
 
 // NewFileSink constructs and starts a new asynchronous FileSink.
@@ -241,9 +243,14 @@ func (f *FileSink) flowWorker() {
 	scratch := make([]byte, 0, 512)
 	for event := range f.flowChan {
 		scratch = event.AppendJSON(scratch[:0])
-		_ = f.flowsWriter.Write(scratch)
+		if err := f.flowsWriter.Write(scratch); err != nil {
+			atomic.AddUint64(&f.stats.DroppedFlows, 1)
+			if f.flowErr == nil {
+				f.flowErr = err
+			}
+		}
 	}
-	_ = f.flowsWriter.Close()
+	f.flowErr = errors.Join(f.flowErr, f.flowsWriter.Close())
 }
 
 func (f *FileSink) alertWorker() {
@@ -251,9 +258,14 @@ func (f *FileSink) alertWorker() {
 	scratch := make([]byte, 0, 512)
 	for event := range f.alertChan {
 		scratch = event.AppendJSON(scratch[:0])
-		_ = f.alertsWriter.Write(scratch)
+		if err := f.alertsWriter.Write(scratch); err != nil {
+			atomic.AddUint64(&f.stats.DroppedAlerts, 1)
+			if f.alertErr == nil {
+				f.alertErr = err
+			}
+		}
 	}
-	_ = f.alertsWriter.Close()
+	f.alertErr = errors.Join(f.alertErr, f.alertsWriter.Close())
 }
 
 // EmitFlow queues a flow event without blocking the capture pipeline.
@@ -297,5 +309,5 @@ func (f *FileSink) Close() error {
 	close(f.flowChan)
 	close(f.alertChan)
 	f.workersWg.Wait()
-	return nil
+	return errors.Join(f.flowErr, f.alertErr)
 }

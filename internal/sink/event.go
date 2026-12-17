@@ -3,6 +3,7 @@ package sink
 import (
 	"strconv"
 	"time"
+	"unicode/utf8"
 )
 
 // FlowEvent represents telemetry exported when a flow terminates or expires.
@@ -42,6 +43,12 @@ func appendJSONString(dst []byte, s string) []byte {
 	dst = append(dst, '"')
 	for i := 0; i < len(s); i++ {
 		c := s[i]
+		if c >= utf8.RuneSelf {
+			r, n := utf8.DecodeRuneInString(s[i:])
+			dst = utf8.AppendRune(dst, r)
+			i += n - 1
+			continue
+		}
 		switch c {
 		case '"':
 			dst = append(dst, '\\', '"')

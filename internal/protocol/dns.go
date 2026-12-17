@@ -40,6 +40,7 @@ func (d *DNSDissector) Inspect(payload []byte) (Verdict, Metadata, error) {
 	var nameBuf [256]byte
 	nameLen := 0
 	jumpCount := 0
+	questionEnd := 0
 
 	for {
 		if offset >= len(payload) {
@@ -59,6 +60,9 @@ func (d *DNSDissector) Inspect(payload []byte) (Verdict, Metadata, error) {
 			}
 			ptrOffset := int(binary.BigEndian.Uint16(payload[offset:offset+2]) & 0x3FFF)
 			offset += 2
+			if questionEnd == 0 {
+				questionEnd = offset
+			}
 			if jumpCount > 5 || ptrOffset >= len(payload) {
 				return VerdictUnknown, Metadata{}, ErrMalformedData
 			}
@@ -68,6 +72,9 @@ func (d *DNSDissector) Inspect(payload []byte) (Verdict, Metadata, error) {
 		}
 
 		offset++
+		if length > 63 || nameLen+length > 253 || nameLen > 0 && nameLen+length+1 > 253 {
+			return VerdictUnknown, Metadata{}, ErrMalformedData
+		}
 		if offset+length > len(payload) {
 			return VerdictNeedMoreData, Metadata{}, nil
 		}
@@ -87,6 +94,12 @@ func (d *DNSDissector) Inspect(payload []byte) (Verdict, Metadata, error) {
 		return VerdictUnknown, Metadata{}, nil
 	}
 
+	if questionEnd != 0 {
+		offset = questionEnd
+	}
+	if offset+4 > len(payload) {
+		return VerdictNeedMoreData, Metadata{}, nil
+	}
 	domain := InternString(nameBuf[:nameLen])
 
 	var qTypeStr string
