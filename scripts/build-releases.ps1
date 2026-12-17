@@ -3,7 +3,7 @@
 
 $ErrorActionPreference = "Stop"
 
-$Version = "v0.1.7"
+$Version = "v0.2.0"
 $DistDir = Join-Path $PSScriptRoot "..\dist"
 $RepoRoot = Join-Path $PSScriptRoot ".."
 
@@ -11,10 +11,8 @@ Write-Host "==================================================" -ForegroundColor
 Write-Host "   Building Fox DPI $Version for Distribution" -ForegroundColor Cyan
 Write-Host "==================================================" -ForegroundColor Cyan
 
-if (Test-Path $DistDir) {
-    Remove-Item -Recurse -Force $DistDir
-}
-New-Item -ItemType Directory -Path $DistDir | Out-Null
+# Keep previous releases and other local artifacts intact.
+New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
 
 $Targets = @(
     @{ OS = "windows"; Arch = "amd64"; Ext = ".exe"; Archive = "zip" },
@@ -32,13 +30,17 @@ if ($HasUPX) {
     Write-Host "[!] UPX not found. Proceeding with standard Go compiler stripping (-s -w)." -ForegroundColor Yellow
 }
 
+$Checksums = @()
+$PreviousOS = $env:GOOS
+$PreviousArch = $env:GOARCH
+$PreviousCgo = $env:CGO_ENABLED
 Push-Location $RepoRoot
 try {
     foreach ($t in $Targets) {
         $TargetName = "$($t.OS)-$($t.Arch)"
         $BinaryName = "foxdpi$($t.Ext)"
-        $BuildDir = Join-Path $DistDir $TargetName
-        New-Item -ItemType Directory -Path $BuildDir | Out-Null
+        $BuildDir = Join-Path $DistDir "$Version/$TargetName"
+        New-Item -ItemType Directory -Force -Path $BuildDir | Out-Null
         $OutputPath = Join-Path $BuildDir $BinaryName
 
         Write-Host "`n[+] Building $TargetName..." -ForegroundColor White
@@ -48,6 +50,7 @@ try {
 
         # -s: omit symbol table and debug info; -w: omit DWARF info
         go build -ldflags="-s -w" -o $OutputPath ./cmd/foxdpi
+        if ($LASTEXITCODE -ne 0) { throw "Build failed for $TargetName" }
 
         $OrigSize = (Get-Item $OutputPath).Length
         Write-Host "    Compiled size: $([math]::Round($OrigSize / 1MB, 2)) MB ($OrigSize bytes)"
@@ -71,28 +74,34 @@ try {
         if ($t.Archive -eq "zip") {
             $ArchiveFile = Join-Path $DistDir "$ArchiveBase.zip"
             Compress-Archive -Path $OutputPath -DestinationPath $ArchiveFile -Force
-            $ArchiveSize = (Get-Item $ArchiveFile).Length
+            $Digest = (Get-FileHash -LiteralPath $ArchiveFile -Algorithm SHA256).Hash.ToLowerInvariant()
+        $Checksums += "$Digest  $([System.IO.Path]::GetFileName($ArchiveFile))"
+        $ArchiveSize = (Get-Item $ArchiveFile).Length
             Write-Host "    Archive created: $ArchiveBase.zip ($([math]::Round($ArchiveSize / 1MB, 2)) MB)" -ForegroundColor Cyan
         } else {
             $ArchiveFile = Join-Path $DistDir "$ArchiveBase.tar.gz"
             Push-Location $BuildDir
             try {
                 tar -czf $ArchiveFile $BinaryName
+                if ($LASTEXITCODE -ne 0) { throw "Archive failed for $TargetName" }
             } finally {
                 Pop-Location
             }
-            $ArchiveSize = (Get-Item $ArchiveFile).Length
+            $Digest = (Get-FileHash -LiteralPath $ArchiveFile -Algorithm SHA256).Hash.ToLowerInvariant()
+        $Checksums += "$Digest  $([System.IO.Path]::GetFileName($ArchiveFile))"
+        $ArchiveSize = (Get-Item $ArchiveFile).Length
             Write-Host "    Archive created: $ArchiveBase.tar.gz ($([math]::Round($ArchiveSize / 1MB, 2)) MB)" -ForegroundColor Cyan
         }
     }
 } finally {
-    $env:GOOS = "windows"
-    $env:GOARCH = "amd64"
-    $env:CGO_ENABLED = ""
+    $env:GOOS = $PreviousOS
+    $env:GOARCH = $PreviousArch
+    $env:CGO_ENABLED = $PreviousCgo
     Pop-Location
 }
 
 Write-Host "`n==================================================" -ForegroundColor Green
+$Checksums | Set-Content -Encoding ascii -LiteralPath (Join-Path $DistDir "foxdpi-$Version-SHA256SUMS.txt")
 Write-Host "All release archives generated in ./dist/:" -ForegroundColor Green
-Get-ChildItem -Path $DistDir | Where-Object { $_.Name -like "foxdpi-*.zip" -or $_.Name -like "foxdpi-*.tar.gz" } | Select-Object Name, @{Name="Size (MB)"; Expression={[math]::Round($_.Length / 1MB, 2)}} | Format-Table -AutoSize
+Get-ChildItem -Path $DistDir | Where-Object { $_.Name -like "foxdpi-$Version-*.zip" -or $_.Name -like "foxdpi-$Version-*.tar.gz" } | Select-Object Name, @{Name="Size (MB)"; Expression={[math]::Round($_.Length / 1MB, 2)}} | Format-Table -AutoSize
 Write-Host "Ready to upload to GitHub Release assets!" -ForegroundColor Green

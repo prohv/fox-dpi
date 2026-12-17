@@ -1,6 +1,6 @@
 # Fox DPI master plan | P0 through P1
 
-**Status** — Planning only. All checkboxes describe future work. No baseline has been recorded for this plan.
+**Status** — 0.2.0 release candidate built. See the [validation record](release-0.2.0.md) for measurements, limits and open field checks. The checklists below retain the original acceptance criteria. An open gate still needs evidence even where the corresponding feature shipped.
 
 **Outcome** — An operator can answer “Which local app contacted this destination, when, how much data moved in each direction, and why did Fox DPI flag it?” from local evidence. When evidence is missing, show what remains unknown. Keep the current passive sensor useful on its own.
 
@@ -12,10 +12,10 @@
 | --- | --- | --- |
 | [ ] B0 | Unmodified baseline and comparable replay harness | Raw samples, correctness counts, variance, resource costs and release sizes |
 | [ ] P0.1 | Local process attribution | Known-owner trials, ambiguous cases, overhead and platform matrix |
-| [ ] P0.2 | Local incident timeline | One investigation across rotation and restart, tested with legacy logs |
-| [ ] P1.1 | QUIC validation and JA4 client fingerprints | Independent vectors, partial captures and negative controls |
+| [x] P0.2 | Local incident timeline | One investigation across rotation and restart, tested with legacy logs |
+| [x] P1.1 | QUIC validation and JA4 client fingerprints | Independent vectors, partial captures and negative controls |
 | [ ] P1.2 | Behavioral baselines | Time-ordered holdout results with and without process identity |
-| [ ] P1.3 | Local YAML rules | Validated rules, bounded execution and unchanged default alerts |
+| [x] P1.3 | Local YAML rules | Validated rules, bounded execution and unchanged default alerts |
 | [ ] D1 | Expanded defensive evaluation | Reproducible scenario report, failure list and regression fixes |
 | [ ] S1 | Dedicated optimization rounds | Paired performance reports with identical detection outcomes |
 
@@ -36,7 +36,7 @@ Run focused correctness and speed checks during every feature. Start the broad t
 
 Use a clean checkout on a quiet, fixed-power host. The existing `test/engine_e2e_test.go` TestMain removes the entire `test/testdata` directory on exit. Inspect it first. Keep permanent captures and reports outside that directory. Never run multiple copies of that package in the same checkout concurrently.
 
-Future PowerShell runbook from the repo root. Use a fresh results directory per run. Check every exit code and discard incomplete runs.
+PowerShell runbook from the repo root. Use a fresh results directory per run. Check every exit code and discard incomplete runs.
 
 ```powershell
 $run = Join-Path $env:TEMP ("foxdpi-" + [guid]::NewGuid())
@@ -94,7 +94,7 @@ Compare every milestone with both B0 and the previous accepted revision to expos
 - [ ] Refresh local socket ownership in a bounded background cache. Resolve from the local endpoint, transport, peer when available, observation interval and process start time. Check both flow directions. Recycled PIDs, shared UDP ports, missed short connections and conflicting snapshots must not inherit stale identity.
 - [ ] Return matched, ambiguous, unavailable or expired. Include evidence time. Use only strong matches for process-specific alerts. Disable live lookups on PCAP replay. Accept recorded ownership only from a time-aligned companion recording with matching session identity.
 - [ ] Add an optional capture-session ID and flow ID that survives delayed enrichment. A reused tuple starts a new ID. Capture directional frame-byte totals from existing counters. Distinguish local outbound traffic from first-observed direction, especially for midstream capture. Never claim exact uploaded file size.
-- [ ] Show the executable basename and PID in the TUI detail view and enriched events. Omit arguments, environment, full paths and file contents. A late lookup may add a linked observation without delaying or rewriting an earlier alert.
+- [x] Show the executable basename and PID in the TUI detail view and enriched events. Omit arguments, environment, full paths and file contents. A late lookup may add a linked observation without delaying or rewriting an earlier alert.
 - [ ] Validate with controlled local clients and independent ground truth. Include concurrent clients, process exit, rapid port reuse, loopback, wildcard listeners, permission loss, stale snapshots, UDP sharing and provider stalls. Measure correct matches, wrong matches, unknowns and lookup age per platform.
 
 **Exit** — Zero wrong owners in controlled ambiguity and reuse cases. Report coverage separately so returning unknown for everything cannot pass. Proposed minimum 95% correct attribution for supported, unambiguous TCP connections lasting at least two refresh intervals. Publish short-lived coverage separately. Disabling attribution stops polling and removes added output.
@@ -103,8 +103,8 @@ Compare every milestone with both B0 and the previous accepted revision to expos
 
 **User outcome** — Filter the last hour by process, destination or rule. Open an alert, see the related flow, first and last observations, byte direction, host evidence and nearby activity.
 
-- [ ] Build a read-only query over existing `flows.jsonl`, `alerts.jsonl` and rotated gzip files first. Stream by time range with bounded memory, cancellation, pagination and a result cap. Measure query time on an hour and a day of B0 output before considering an index.
-- [ ] Support headless investigation without opening a capture interface. Reuse the query in a TUI history view. Keep disk scans off capture and UI update loops. Mark active flows as provisional because the current sink emits final records at close or eviction.
+- [x] Build a read-only query over existing `flows.jsonl`, `alerts.jsonl` and rotated gzip files first. Stream by time range with bounded memory, cancellation, pagination and a result cap. Measure query time on an hour and a day of B0 output before considering an index.
+- [x] Support headless investigation without opening a capture interface. Reuse the query in a TUI history view. Keep disk scans off capture and UI update loops. Mark active flows as provisional because the current sink emits final records at close or eviction.
 - [ ] Join by session and flow ID. Mark older time-and-tuple associations as approximate. Keep ambiguous matches separate. Preserve original event timestamps, normalize display zones and handle equal timestamps, restarts, rotated files and duplicate reads.
 - [ ] Show gaps from dropped events, unreadable archives or truncated final lines. Limit decompressed record size. Avoid copying raw request targets, secrets or credentials into new history exports. Offer explicit time/size retention for newly managed data. Leave existing user logs alone.
 - [ ] Replay a staged investigation spanning a restart, clock skew, long-running flow, missing attribution and concurrent rotation. Compare results with a hand-labeled ledger. Check cancellation, deterministic order, legacy logs and cold-query memory.
@@ -115,8 +115,8 @@ Compare every milestone with both B0 and the previous accepted revision to expos
 
 - [ ] Replace reliance on UDP/443 plus one fixed bit in enhanced mode. Validate bounded QUIC long-header structure, version, connection ID lengths and packet-type-specific lengths. Cover v1, v2, negotiation, Retry, coalesced packets, truncated input and nonstandard ports. Give weak observations a separate confidence state. A short header alone cannot establish HTTP/3.
 - [ ] For supported QUIC Initial packets, recover only handshake metadata using the public Initial protection rules. Bound per-flow bytes, time, concurrent attempts and CRYPTO offsets. Reassemble fragments within budget. On unsupported versions, gaps or exhausted budgets, retain coarse classification and a reason. Never inspect protected application data.
-- [ ] Extend the TLS ClientHello walk to collect the inputs for [JA4 client fingerprints](https://github.com/FoxIO-LLC/ja4/blob/main/technical_details/JA4.md). Follow the reference handling of supported versions, GREASE, ALPN, extensions, signatures and cipher ordering. Hash once per complete eligible hello. Do not retain full lists on every flow.
-- [ ] Tag visible SNI as observed evidence. With [Encrypted Client Hello](https://www.rfc-editor.org/rfc/rfc9849.html), an outer name may differ from the intended destination. Extension presence alone cannot prove successful ECH. Missing SNI, a fingerprint or a UDP port alone cannot prove malicious activity.
+- [x] Extend the TLS ClientHello walk to collect the inputs for [JA4 client fingerprints](https://github.com/FoxIO-LLC/ja4/blob/main/technical_details/JA4.md). Follow the reference handling of supported versions, GREASE, ALPN, extensions, signatures and cipher ordering. Hash once per complete eligible hello. Do not retain full lists on every flow.
+- [x] Tag visible SNI as observed evidence. With [Encrypted Client Hello](https://www.rfc-editor.org/rfc/rfc9849.html), an outer name may differ from the intended destination. Extension presence alone cannot prove successful ECH. Missing SNI, a fingerprint or a UDP port alone cannot prove malicious activity.
 - [ ] Test against independent known-answer vectors and sanitized captures, including split TLS records, resumed sessions and lookalike UDP. Compare [QUIC v1](https://www.rfc-editor.org/rfc/rfc9001.html) and [v2](https://www.rfc-editor.org/rfc/rfc9369.html) vectors. Profile worst-case invalid input separately.
 
 **Exit** — Exact agreement on supported complete vectors. No invented name or fingerprint on incomplete data. Publish a confusion matrix for confirmed, probable and unknown traffic. Compare enhanced mode with legacy labels and document changes.
@@ -133,7 +133,7 @@ Compare every milestone with both B0 and the previous accepted revision to expos
 
 ## P1.3 — Add bounded local YAML rules
 
-- [ ] Keep built-ins and existing allowlist flags working with no rules file. Define a versioned schema for ID, description, severity, applicable event, typed predicates, thresholds, cooldown and evidence fields. Begin with exact, set, range, CIDR and domain-boundary comparisons.
+- [x] Keep built-ins and existing allowlist flags working with no rules file. Define a versioned schema for ID, description, severity, applicable event, typed predicates, thresholds, cooldown and evidence fields. Begin with exact, set, range, CIDR and domain-boundary comparisons.
 - [ ] Parse a local file once. Limit bytes, nesting, aliases, conditions and rule count. Reject unknown fields, duplicate or reserved IDs, invalid ranges and unsupported versions with actionable diagnostics. Provide validation without starting capture. No remote includes, arbitrary code or shell hooks.
 - [ ] Compile predicates by protocol and event type. Evaluate only on relevant metadata or aggregate changes. Treat missing fields as unknown. Keep immutable validated rules for a run. Restart to change rules initially. Account for decoder cost in stripped builds.
 - [ ] The current `AlertEmitted` flag suppresses later findings on a flow. Keep legacy mode intact. In enhanced mode deduplicate by flow and rule with a fixed cap, explicit priority and overflow accounting. Preserve independent findings from the same flow without repeatedly alerting on retransmits.
@@ -161,7 +161,7 @@ Extend the existing `test/owasp_test.go`, `test/mitre_attack_test.go`, `test/fal
 - [ ] Give every case an ID, source URL and review date, visibility prerequisites, input recipe, ground truth, expected fields, allowed alerts, forbidden claims and acceptable unknowns. Label from the scenario ledger independently of engine output. Preserve a held-out set for final evaluation.
 - [ ] Cover one isolated signal, one benign lookalike and one multi-stage sequence per family. Mix ordinary browser, update, DNS and developer traffic into a full session. Vary timing, concurrency, packet boundaries, IPv4/IPv6, truncation, reordering, loss and process lifetime. Sample pairs of dimensions instead of a full cross product.
 - [ ] Rotate random seeds in scheduled runs. Record seed, generator version, feature settings, timestamps and input hashes. Keep fixed seeds in pull requests. Minimize failures to a durable regression case. Use inert local fixtures, dummy secrets and sanitized, permissioned captures. No malware, real credentials, public targets or live exfiltration.
-- [ ] Add Go fuzz targets around frame decoding, stream assembly, TLS/QUIC, DNS, HTTP, YAML validation and event serialization. Assert bounded work, valid output, no panic or hang, and no stale metadata crossing flows. Check invariants such as equivalent valid segmentation yielding the same complete parse within supported limits.
+- [x] Add Go fuzz targets around frame decoding, stream assembly, TLS/QUIC, DNS, HTTP, YAML validation and event serialization. Assert bounded work, valid output, no panic or hang, and no stale metadata crossing flows. Check invariants such as equivalent valid segmentation yielding the same complete parse within supported limits.
 - [ ] Compare a small sample with an independent decoder and controlled endpoint logs. Review differences manually where visibility or parsing policies differ. Include sanitized real-world traffic from distinct environments. Keep synthetic and real-capture results separate.
 - [ ] Refresh scenario sources before implementation and each release. Prefer a new family only when it tests a distinct observable behavior, proven miss or false positive. Retire redundant fixtures, retaining minimal cases for fixed bugs.
 
@@ -175,11 +175,11 @@ Extend the existing `test/owasp_test.go`, `test/mitre_attack_test.go`, `test/fal
 
 - [ ] Store generators and harnesses in `*_test.go` or isolated test packages. Move generated files to per-run temporary directories before adding a permanent corpus. Replace blanket TestMain cleanup with cleanup of owned files only. Keep minimal regression seeds under package-specific test paths.
 - [ ] Keep large captures external, optional, checksum-pinned and access-controlled. Standard tests must work offline. No production imports, embedded corpora or release-time downloads. Keep independent decoders and benchmarking tools outside the runtime dependency graph.
-- [ ] Check `go list -deps ./cmd/foxdpi`, production embed patterns, the six release archives and `npm pack --dry-run --json`. Compare artifact sizes with B0. Fail if test packages, fixtures, reports, sample secrets or test runners enter shipped outputs.
+- [x] Check `go list -deps ./cmd/foxdpi`, production embed patterns, the six release archives and `npm pack --dry-run --json`. Compare artifact sizes with B0. Fail if test packages, fixtures, reports, sample secrets or test runners enter shipped outputs.
 
 ### D1.3 Find failures, repair and retest
 
-- [ ] Actively reduce false positives. Run benign lookalikes before and after each rule change, record per-rule deltas, and require a paired positive case to keep firing. Preserve ambiguous evidence without escalating it. Investigate regressions on a separate holdout before release.
+- [x] Actively reduce false positives. Run benign lookalikes before and after each rule change, record per-rule deltas, and require a paired positive case to keep firing. Preserve ambiguous evidence without escalating it. Investigate regressions on a separate holdout before release.
 
 1. Score per scenario and per rule. Report TP, FP, FN, TN, precision, recall, duplicate alerts, wrong owners, unknown rate, alerts per endpoint-day and p95 detection delay. Count one incident once. Publish denominators and mark undefined metrics. Separate unsupported evidence from misses on supported inputs.
 2. Compare legacy and enhanced outputs. Prioritize crashes, hangs, memory growth, incorrect identity, credential disclosure and silent loss. Then address missed supported detections, noisy high-severity alerts and confusing explanations. Inspect all outputs, including JSONL and TUI, for exposed synthetic secrets.

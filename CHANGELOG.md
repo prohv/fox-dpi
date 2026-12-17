@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-18
+
+- Fixed false alerts from pagination tokens, empty credentials, lookalike paths and standard DNS replies. Added case-aware credential and webhook checks. Exported HTTP targets now redact the full query string.
+- Added seeded defensive scenarios, fuzz targets, two RFC QUIC vectors and a 3,600-flow investigation replay. Test fixtures stay out of release archives.
+- Reduced initial flow-table allocation, reused HTTP buffers, accelerated common IPv4 frames and preserved fallback decoding.
+- Fixed offline expiry accounting, sorted behavior batches and surfaced sink failures on close.
+
 ## [0.1.7] - 2026-12-18
 
 - Added opt-in JA4 client fingerprints, QUIC v1/v2 Initial inspection, behavioral baselines and validated local YAML rules. Offline flow expiry uses capture time.

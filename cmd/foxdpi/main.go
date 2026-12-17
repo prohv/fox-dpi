@@ -26,7 +26,7 @@ import (
 )
 
 // Version is the current release of Fox DPI.
-const Version = "v0.1.7"
+const Version = "v0.2.0"
 
 func main() {
 	pcapFile := flag.String("f", "", "Path to PCAP file for offline analysis")
