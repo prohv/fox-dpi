@@ -62,6 +62,9 @@ func (e *Engine) EnableAnalysis(rules *Rules, learn bool, path string) error {
 	if e.session == "" {
 		e.EnableTimeline(nil)
 	}
+	if e.worker != nil {
+		e.worker.OrderEvents()
+	}
 	e.analysis = a
 	return nil
 }

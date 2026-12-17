@@ -97,12 +97,27 @@ func (q *QUICInspector) crypto(id string, p cursor, ts time.Time) []byte {
 		q.pending[id] = f
 	}
 	for len(p) > 0 {
-		switch p.vint() {
+		kind := p.vint()
+		switch kind {
 		case 0, 1:
 			continue
 		case 2, 3:
-			// ACK parsing is unnecessary when no complete hello has been observed.
-			return nil
+			// A client may acknowledge a server Initial before more CRYPTO data.
+			if p.vint() < 0 || p.vint() < 0 {
+				return nil
+			}
+			ranges := p.vint()
+			if ranges < 0 || ranges > 64 || p.vint() < 0 {
+				return nil
+			}
+			for i := 0; i < ranges; i++ {
+				if p.vint() < 0 || p.vint() < 0 {
+					return nil
+				}
+			}
+			if kind == 3 && (p.vint() < 0 || p.vint() < 0 || p.vint() < 0) {
+				return nil
+			}
 		case 6:
 			off, n := p.vint(), p.vint()
 			if off < 0 || n < 0 || off > len(f.buf) || n > len(f.buf)-off || n > len(p) {

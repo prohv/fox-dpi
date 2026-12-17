@@ -198,9 +198,16 @@ func (t *FlowTable) DrainAll(onEvict func(*Flow)) int {
 func (t *FlowTable) DrainOrdered(emit func(*Flow)) {
 	list := make([]*Flow, 0, t.Count())
 	t.DrainAll(func(f *Flow) { list = append(list, f) })
+	emitOrdered(list, emit)
+}
+
+func emitOrdered(list []*Flow, emit func(*Flow)) {
 	sort.Slice(list, func(i, j int) bool {
 		a, b := list[i], list[j]
 		if a.LastSeen.Equal(b.LastSeen) {
+			if a.Observation == nil || b.Observation == nil {
+				return a.Observation == nil && b.Observation != nil
+			}
 			return a.Observation.ID < b.Observation.ID
 		}
 		return a.LastSeen.Before(b.LastSeen)

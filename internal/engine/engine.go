@@ -511,7 +511,7 @@ func (e *Engine) Run(ctx context.Context, src capture.PacketSource) error {
 		if offline && !ts.Before(nextSweep) {
 			cfg := e.evictConfig
 			if !nextSweep.IsZero() {
-				e.table.EvictExpiredWithCallback(ts, cfg.TCPIdle, cfg.UDPIdle, cfg.CloseGrace, e.emitFlowEvent)
+				e.worker.Sweep(ts)
 			}
 			nextSweep = ts.Add(cfg.SweepInterval)
 		}

@@ -35,6 +35,7 @@ type Rules struct {
 	Rules   []Rule
 }
 
+var validJA4 = regexp.MustCompile("^[tq][0-9s]{2}[di][0-9]{4}[a-zA-Z0-9]{2}_[0-9a-f]{12}_[0-9a-f]{12}$")
 var validID = regexp.MustCompile("^[A-Z][A-Z0-9_]{1,63}$")
 
 func LoadRules(path string) (*Rules, error) {
@@ -119,6 +120,9 @@ func parseRules(reader io.Reader) (*Rules, error) {
 		}
 		if strings.ContainsAny(r.Description, "\r\n\x1b") {
 			return nil, fmt.Errorf("%s: invalid description", r.ID)
+		}
+		if r.JA4 != "" && !validJA4.MatchString(r.JA4) {
+			return nil, fmt.Errorf("%s: expected a TLS or QUIC JA4 fingerprint", r.ID)
 		}
 		if r.Description == "" {
 			r.Description = r.ID

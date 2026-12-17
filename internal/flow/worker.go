@@ -30,6 +30,7 @@ type EvictionWorker struct {
 	config       EvictionConfig
 	onEvict      func(*Flow)
 	totalEvicted uint64
+	ordered      bool
 }
 
 // NewEvictionWorker creates a worker bound to a flow table.
@@ -55,8 +56,7 @@ func (w *EvictionWorker) Start(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case t := <-ticker.C:
-			evicted := w.table.EvictExpiredWithCallback(t, w.config.TCPIdle, w.config.UDPIdle, w.config.CloseGrace, w.onEvict)
-			atomic.AddUint64(&w.totalEvicted, uint64(evicted))
+			w.Sweep(t)
 		}
 	}
 }
@@ -64,4 +64,21 @@ func (w *EvictionWorker) Start(ctx context.Context) {
 // TotalEvicted returns the cumulative number of flows purged from memory.
 func (w *EvictionWorker) TotalEvicted() uint64 {
 	return atomic.LoadUint64(&w.totalEvicted)
+}
+
+// OrderEvents scores each expiration batch in event time outside shard locks.
+func (w *EvictionWorker) OrderEvents() { w.ordered = true }
+
+// Sweep shares expiration semantics and metrics between live and PCAP sources.
+func (w *EvictionWorker) Sweep(now time.Time) {
+	var list []*Flow
+	emit := w.onEvict
+	if w.ordered {
+		emit = func(f *Flow) { list = append(list, f) }
+	}
+	count := w.table.EvictExpiredWithCallback(now, w.config.TCPIdle, w.config.UDPIdle, w.config.CloseGrace, emit)
+	if w.ordered && len(list) > 0 {
+		emitOrdered(list, w.onEvict)
+	}
+	atomic.AddUint64(&w.totalEvicted, uint64(count))
 }

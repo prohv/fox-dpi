@@ -127,3 +127,23 @@ func TestRemoteSupportAndCloudControls(t *testing.T) {
 		t.Fatal("missing independent volume and rule findings")
 	}
 }
+
+func TestExpiredEventsOrdered(t *testing.T) {
+	tab := flow.NewFlowTable()
+	var seen []int64
+	w := flow.NewEvictionWorker(tab, flow.DefaultEvictionConfig(), func(f *flow.Flow) { seen = append(seen, f.LastSeen.Unix()) })
+	w.OrderEvents()
+	a, b := netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.2")
+	for i := uint16(1); i <= 16; i++ {
+		tab.GetOrCreate(flow.NewFlowKey(a, i, b, 443, 6), a, i, 60, 0, time.Unix(int64(i), 0))
+	}
+	w.Sweep(time.Unix(100, 0))
+	if w.TotalEvicted() != 16 || len(seen) != 16 {
+		t.Fatal("lost expired flows")
+	}
+	for i, n := range seen {
+		if n != int64(i+1) {
+			t.Fatal(seen)
+		}
+	}
+}
