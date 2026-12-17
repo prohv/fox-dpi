@@ -26,7 +26,7 @@ import (
 )
 
 // Version is the current release of Fox DPI.
-const Version = "v0.1.6"
+const Version = "v0.1.7"
 
 func main() {
 	pcapFile := flag.String("f", "", "Path to PCAP file for offline analysis")
@@ -53,7 +53,30 @@ func main() {
 	since := flag.Duration("since", 0, "History lookback, e.g. 1h")
 	until := flag.String("until", "", "End of history range (RFC3339)")
 	fingerprints := flag.Bool("fingerprints", false, "Validate QUIC headers and fingerprint complete TLS and QUIC ClientHello messages")
+	learn := flag.Bool("behavior", false, "Score completed flows against recent local history")
+	state := flag.String("behavior-state", "", "Local behavior state file (implies -behavior)")
+	rulesPath := flag.String("rules", "", "Local YAML detection rules")
+	validate := flag.Bool("check-rules", false, "Validate -rules and exit")
 	flag.Parse()
+	var rules *engine.Rules
+	if *validate || *rulesPath != "" {
+		var err error
+		rules, err = engine.LoadRules(*rulesPath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		if *validate {
+			fmt.Printf("Validated %d rules\n", len(rules.Rules))
+			return
+		}
+		for _, r := range rules.Rules {
+			if r.Novel && !*learn && *state == "" || r.Process != "" && !*process || r.JA4 != "" && !*fingerprints {
+				fmt.Fprintf(os.Stderr, "Rule %s requires matching -behavior, -process or -fingerprints option\n", r.ID)
+				os.Exit(2)
+			}
+		}
+	}
 	if *browse {
 		if *pcapFile != "" || *ifaceName != "" || *since < 0 {
 			fmt.Fprintln(os.Stderr, "history requires a nonnegative lookback and no capture source")
@@ -245,6 +268,13 @@ func main() {
 	if *fingerprints {
 		eng.EnableFingerprints()
 	}
+	if *learn || *state != "" || rules != nil {
+		if err := eng.EnableAnalysis(rules, *learn || *state != "", *state); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			_ = eng.Close()
+			os.Exit(1)
+		}
+	}
 	// Interrupt blocking socket read immediately upon Ctrl+C for responsive teardown
 	go func() {
 		<-ctx.Done()
@@ -280,7 +310,7 @@ func main() {
 	elapsed := time.Since(startTime)
 
 	// Explicitly drain active flows and flush telemetry sinks
-	_ = eng.Close()
+	closeErr := eng.Close()
 	if metricsSrv != nil {
 		shutCtx, cancelShut := context.WithTimeout(context.Background(), 2*time.Second)
 		_ = metricsSrv.Shutdown(shutCtx)
@@ -293,6 +323,10 @@ func main() {
 
 	// Print Operational Summary
 	printSummary(eng.Metrics(), elapsed, *outputDir, captureDesc)
+	if closeErr != nil {
+		fmt.Fprintln(os.Stderr, closeErr)
+		os.Exit(1)
+	}
 }
 
 func printInterfaces() {

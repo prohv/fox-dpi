@@ -51,6 +51,7 @@ type Flow struct {
 	L7Bypass     bool
 	L7ProbeCount uint8
 	AlertEmitted bool
+	FindingMask  uint16
 	Reassembler  *reassembly.StreamReassembler
 }
 

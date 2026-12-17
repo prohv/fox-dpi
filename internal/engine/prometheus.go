@@ -49,11 +49,12 @@ var knownAlertRules = [15]alertRuleMeta{
 
 // promStats holds lock-free, zero-allocation atomic counters for Prometheus exposition.
 type promStats struct {
-	l7TLS   uint64
-	l7HTTP  uint64
-	l7DNS   uint64
-	l7QUIC  uint64
-	l7Other uint64
+	additional uint64
+	l7TLS      uint64
+	l7HTTP     uint64
+	l7DNS      uint64
+	l7QUIC     uint64
+	l7Other    uint64
 
 	alerts [len(knownAlertRules)]uint64
 
@@ -86,6 +87,7 @@ func (p *promStats) recordAlert(rule string) {
 			return
 		}
 	}
+	atomic.AddUint64(&p.additional, 1)
 }
 
 func (p *promStats) recordHandshakeRTT(d time.Duration) {
@@ -153,6 +155,7 @@ func (e *Engine) WritePrometheus(w io.Writer) {
 
 	fmt.Fprintln(w, "# HELP foxdpi_security_alerts_total Security alerts fired by rule and severity.")
 	fmt.Fprintln(w, "# TYPE foxdpi_security_alerts_total counter")
+	fmt.Fprintf(w, "foxdpi_additional_findings_total %d\n", atomic.LoadUint64(&e.prom.additional))
 	for i, meta := range knownAlertRules {
 		fmt.Fprintf(w, "foxdpi_security_alerts_total{rule=%q,severity=%q} %d\n",
 			meta.rule, meta.severity, atomic.LoadUint64(&e.prom.alerts[i]))

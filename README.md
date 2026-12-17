@@ -3,7 +3,7 @@
 > High-Performance Passive Layer 7 Deep Packet Inspection Engine in Go.
 
 [![Go Version](https://img.shields.io/badge/Go-1.24%2B-00ADD8?style=flat&logo=go)](https://golang.org)
-[![Release](https://img.shields.io/badge/release-v0.1.6-blue.svg)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-v0.1.7-blue.svg)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Zero-Alloc](https://img.shields.io/badge/Hot_Path-Zero--Alloc-brightgreen.svg)]()
 [![Race-Free](https://img.shields.io/badge/Concurrency-100%25_Race--Free-success.svg)]()
@@ -24,6 +24,36 @@ foxdpi -history -headless -o output -destination example.org
 `-process` includes `-timeline`. Windows uses established TCP socket tables. Linux and macOS need `lsof` on PATH and permission to see connected TCP/UDP sockets. One-second snapshots can miss short connections. Unresolved, shared and remote sockets carry no program claim. PCAP replay cannot use live process identity. Byte counts include framing seen by the sensor.
 
 History scans JSONL and gzip rotations, newest first. Filter with `-program`, `-rule`, `-destination`, `-until` (RFC3339) or `-flow-id` to find an alert and its completed flow. Legacy records have no join ID. Use arrows, Page Up/Down and q in the terminal, or `-headless` for JSONL. Partial reads warn and exit nonzero. History omits request paths and user agents. Protect the original logs.
+
+## Optional detections
+
+```sh
+foxdpi -check-rules -rules rules.yaml
+foxdpi -i capture -process -fingerprints -behavior -rules rules.yaml
+foxdpi -f sample.pcap -fingerprints -behavior -o replay
+```
+
+`-fingerprints` enables [JA4](https://github.com/FoxIO-LLC/ja4/blob/main/technical_details/JA4.md) on complete supported ClientHellos, including authenticated [QUIC v1](https://www.rfc-editor.org/rfc/rfc9001.html) and [v2](https://www.rfc-editor.org/rfc/rfc9369.html) client Initials. Header-only matches have lower confidence. Short headers, missing packets, large handshakes and unsupported versions can leave gaps. ECH extension presence alone cannot identify the inner destination or prove ECH acceptance. No application content is decrypted.
+
+`-behavior` compares completed flows with the previous 32 eligible observations per initiator and matched program over 24 hours, up to 1,024 profiles. After eight samples, a new destination exceeding eight times the median initiator volume and at least 1 MiB raises a warning. This is a transfer anomaly, not proof of data theft. Avoid mixing unrelated environments. Optionally persist summaries with `-behavior-state ./local-state.json`. Protect that file and reset by choosing a new path.
+
+Example `rules.yaml` for an environment where this program and destination warrant review.
+
+```yaml
+version: 1
+rules:
+  - id: EDITOR_UPLOAD
+    severity: WARN
+    description: Review unusual editor traffic
+    process: editor.exe
+    protocol: TLS
+    domain: example.org
+    min_bytes: 1048576
+    novel: true
+    cooldown: 5m
+```
+
+All predicates must match a completed flow. Domain includes subdomains. Optional `port`, `cidr` and `ja4` match destination port, destination prefix and exact fingerprint. `min_bytes` counts initiator bytes. `novel` requires learning, `process` requires a matched owner and `ja4` requires fingerprints. Up to 48 rules, 64 KiB, INFO/WARN/HIGH, cooldown per rule and initiator up to 24h. Rules and behavior enable independent built-in findings once per rule per flow. Restart after edits. Defaults retain first-alert behavior.
 
 ## Architecture
 

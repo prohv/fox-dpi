@@ -2,6 +2,7 @@ package flow
 
 import (
 	"net/netip"
+	"sort"
 	"sync"
 	"time"
 
@@ -47,8 +48,7 @@ func (t *FlowTable) GetOrCreateWithEvict(key FlowKey, srcIP netip.Addr, srcPort 
 	return f
 }
 
-// Unlock releases the lock held the shard across packet processing so a concurrent snapshot or
-// eviction cannot observe half-written metadata or recycle a live buffer.
+// Unlock releases the shard after all packet metadata updates finish.
 func (s *FlowShard) Unlock() { s.mu.Unlock() }
 
 func (t *FlowTable) LockFlow(key FlowKey, srcIP netip.Addr, srcPort uint16, length int, tcpFlags uint8, ts time.Time, onEvict func(*Flow)) (*Flow, *FlowShard) {
@@ -179,4 +179,20 @@ func (t *FlowTable) DrainAll(onEvict func(*Flow)) int {
 		shard.mu.Unlock()
 	}
 	return drained
+}
+
+// DrainOrdered removes flows before scoring them in capture order, independent of map iteration.
+func (t *FlowTable) DrainOrdered(emit func(*Flow)) {
+	list := make([]*Flow, 0, t.Count())
+	t.DrainAll(func(f *Flow) { list = append(list, f) })
+	sort.Slice(list, func(i, j int) bool {
+		a, b := list[i], list[j]
+		if a.LastSeen.Equal(b.LastSeen) {
+			return a.Observation.ID < b.Observation.ID
+		}
+		return a.LastSeen.Before(b.LastSeen)
+	})
+	for _, f := range list {
+		emit(f)
+	}
 }

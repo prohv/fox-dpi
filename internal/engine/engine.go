@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/netip"
@@ -37,6 +38,7 @@ type Metrics struct {
 
 // Engine orchestrates zero-alloc packet decapsulation and flow table state.
 type Engine struct {
+	analysis     *analysis
 	table        *flow.FlowTable
 	decapsulator *capture.Decapsulator
 	dispatcher   *protocol.Dispatcher
@@ -112,7 +114,7 @@ func (e *Engine) ProcessFrame(data []byte, ts time.Time) (*flow.Flow, error) {
 	}
 
 	// MITRE T1205: Illegal TCP flag combinations (SYN+FIN or SYN+RST)
-	if pkt.Proto == 6 && !f.AlertEmitted && (pkt.TCPFlags&capture.FlagSYN) != 0 && (pkt.TCPFlags&(capture.FlagFIN|capture.FlagRST)) != 0 {
+	if pkt.Proto == 6 && (!f.AlertEmitted || e.analysis != nil) && (pkt.TCPFlags&capture.FlagSYN) != 0 && (pkt.TCPFlags&(capture.FlagFIN|capture.FlagRST)) != 0 {
 		e.emitAlert(f, "TCP_ILLEGAL_FLAGS", "HIGH",
 			fmt.Sprintf("Illegal TCP flag combination detected (flags=0x%02x)", pkt.TCPFlags))
 	}
@@ -172,7 +174,7 @@ func (e *Engine) ProcessFrame(data []byte, ts time.Time) (*flow.Flow, error) {
 						// MITRE T1571: Non-TLS/non-HTTP protocol masquerading on port 443 (e.g. SSH).
 						// Only alert on flows whose TCP SYN start was observed, or on unmistakable cleartext
 						// banners when captured mid-stream, to avoid false positives on mid-record TLS ciphertext.
-						if !f.AlertEmitted && (pkt.DstPort == 443 || pkt.SrcPort == 443) && len(stream) >= 32 {
+						if (!f.AlertEmitted || e.analysis != nil) && (pkt.DstPort == 443 || pkt.SrcPort == 443) && len(stream) >= 32 {
 							if f.SynSeen || isCleartextNonTLSBanner(stream) {
 								e.emitAlert(f, "ANOMALOUS_NON_TLS_PORT_443", "HIGH",
 									"Non-TLS protocol traffic detected on HTTPS port 443")
@@ -207,14 +209,29 @@ func (e *Engine) ProcessFrame(data []byte, ts time.Time) (*flow.Flow, error) {
 }
 
 func (e *Engine) emitAlert(f *flow.Flow, rule, severity, msg string) {
-	if f.AlertEmitted || e.sink == nil {
+	if e.analysis != nil {
+		for i, r := range knownAlertRules {
+			if r.rule == rule {
+				bit := uint16(1) << i
+				if f.FindingMask&bit != 0 {
+					return
+				}
+				f.FindingMask |= bit
+				break
+			}
+		}
+	} else if f.AlertEmitted || e.sink == nil {
 		return
 	}
+	f.AlertEmitted = true
+	e.emitFinding(f, rule, severity, msg, eventDetails(f))
+}
+
+func (e *Engine) emitFinding(f *flow.Flow, rule, severity, msg string, details map[string]string) {
 	protoStr := "TCP"
 	if f.Key.Proto == 17 {
 		protoStr = "UDP"
 	}
-	f.AlertEmitted = true
 	e.prom.recordAlert(rule)
 	e.sink.EmitAlert(sink.AlertEvent{
 		Timestamp: f.LastSeen,
@@ -226,12 +243,12 @@ func (e *Engine) emitAlert(f *flow.Flow, rule, severity, msg string) {
 		DstPort:   f.ResponderPort(),
 		Protocol:  protoStr,
 		Message:   msg,
-		Details:   eventDetails(f),
+		Details:   details,
 	})
 }
 
 func (e *Engine) checkSecurityAlerts(f *flow.Flow) {
-	if f.AlertEmitted || !f.L7Identified || e.sink == nil {
+	if (f.AlertEmitted && e.analysis == nil) || !f.L7Identified || e.sink == nil {
 		return
 	}
 
@@ -242,21 +259,27 @@ func (e *Engine) checkSecurityAlerts(f *flow.Flow) {
 	if respIP == cloudMetadataIP {
 		e.emitAlert(f, "CLOUD_METADATA_SSRF", "HIGH",
 			"Egress to cloud instance metadata service (169.254.169.254)")
-		return
+		if e.analysis == nil {
+			return
+		}
 	}
 
 	// Rule 0: Protocol Padding Evasion (Junk noise prepended before L7 payload)
 	if f.L7Metadata.PaddingOffset > 0 {
 		e.emitAlert(f, "PROTOCOL_PADDING_EVASION", "HIGH",
 			fmt.Sprintf("Protocol padding detected: %d junk bytes prepended before %s payload", f.L7Metadata.PaddingOffset, f.L7Metadata.Protocol))
-		return
+		if e.analysis == nil {
+			return
+		}
 	}
 
 	// Rule 0.5: Non-TLS protocol (e.g. SSH) masquerading on HTTPS port 443 (MITRE T1571)
 	if f.L7Metadata.Protocol == "SSH" && (f.InitiatorPort == 443 || respPort == 443) {
 		e.emitAlert(f, "ANOMALOUS_NON_TLS_PORT_443", "HIGH",
 			"Non-TLS protocol traffic detected on HTTPS port 443")
-		return
+		if e.analysis == nil {
+			return
+		}
 	}
 
 	// Rule 1: HTTP Checks
@@ -264,38 +287,50 @@ func (e *Engine) checkSecurityAlerts(f *flow.Flow) {
 		if respPort == 443 {
 			e.emitAlert(f, "PORT_SPOOF_HTTP", "HIGH",
 				"Cleartext HTTP traffic detected on HTTPS port 443")
-			return
+			if e.analysis == nil {
+				return
+			}
 		}
 
 		if dupHost := f.L7Metadata.DuplicateHost; dupHost != "" {
 			e.emitAlert(f, "HTTP_DUPLICATE_HOST", "WARN",
 				fmt.Sprintf("HTTP request smuggling detected: duplicate Host header (%s vs %s)", f.L7Metadata.Host, dupHost))
-			return
+			if e.analysis == nil {
+				return
+			}
 		}
 
 		if e.secConfig.EnableInternalSSRF && isInternalIP(respIP) {
 			e.emitAlert(f, "SSRF_INTERNAL_EGRESS", "HIGH",
 				fmt.Sprintf("Potential SSRF: HTTP egress to internal/loopback IP %s", respIP))
-			return
+			if e.analysis == nil {
+				return
+			}
 		}
 
 		if path := f.L7Metadata.Path; path != "" {
 			if hasSensitiveQueryParam(path) {
 				e.emitAlert(f, "PLAINTEXT_SECRET_LEAK", "HIGH",
 					"Sensitive credential or API key detected in cleartext HTTP query string")
-				return
+				if e.analysis == nil {
+					return
+				}
 			}
 			if isReconProbePath(path) {
 				e.emitAlert(f, "RECON_SENSITIVE_FILE_PROBE", "WARN",
 					fmt.Sprintf("Sensitive configuration/recon probe detected: %s", path))
-				return
+				if e.analysis == nil {
+					return
+				}
 			}
 		}
 
 		if isExfilWebhookHost(f.L7Metadata.Host) {
 			e.emitAlert(f, "AI_AGENT_SUSPICIOUS_EXFIL", "HIGH",
 				fmt.Sprintf("Outbound request to disposable webhook/exfiltration host %s", f.L7Metadata.Host))
-			return
+			if e.analysis == nil {
+				return
+			}
 		}
 	}
 
@@ -428,6 +463,9 @@ func (e *Engine) emitFlowEvent(f *flow.Flow) {
 	if f.SynAckSeen {
 		e.prom.recordHandshakeRTT(f.HandshakeRTT)
 	}
+	if e.analysis != nil {
+		e.analyze(f, event.Details)
+	}
 	e.sink.EmitFlow(event)
 }
 
@@ -435,7 +473,13 @@ func (e *Engine) emitFlowEvent(f *flow.Flow) {
 func (e *Engine) Run(ctx context.Context, src capture.PacketSource) error {
 	evictCtx, cancelEvict := context.WithCancel(ctx)
 	done := make(chan struct{})
-	go func() { defer close(done); e.worker.Start(evictCtx) }()
+	_, offline := src.(*capture.FileSource)
+	if offline {
+		close(done)
+	} else {
+		go func() { defer close(done); e.worker.Start(evictCtx) }()
+	}
+	var nextSweep time.Time
 	defer func() { cancelEvict(); <-done }()
 
 	for {
@@ -458,17 +502,25 @@ func (e *Engine) Run(ctx context.Context, src capture.PacketSource) error {
 			ts = time.Now()
 		}
 
+		if offline && !ts.Before(nextSweep) {
+			cfg := e.evictConfig
+			if !nextSweep.IsZero() {
+				e.table.EvictExpiredWithCallback(ts, cfg.TCPIdle, cfg.UDPIdle, cfg.CloseGrace, e.emitFlowEvent)
+			}
+			nextSweep = ts.Add(cfg.SweepInterval)
+		}
 		_, _ = e.ProcessFrame(data, ts)
 	}
 }
 
 // Close drains active flows, emits them to the sink, and shuts down the sink.
 func (e *Engine) Close() error {
-	e.table.DrainAll(e.emitFlowEvent)
-	if e.sink != nil {
-		return e.sink.Close()
+	if e.analysis != nil {
+		e.table.DrainOrdered(e.emitFlowEvent)
+	} else {
+		e.table.DrainAll(e.emitFlowEvent)
 	}
-	return nil
+	return errors.Join(e.sink.Close(), e.analysis.save())
 }
 
 // Metrics returns a snapshot of current engine stats.
