@@ -75,6 +75,12 @@ func (d *Dispatcher) Dispatch(payload []byte, proto uint8) (Verdict, Metadata, e
 
 			// Fast search for HTTP verbs
 			for i := 1; i <= limit-4; i++ {
+				// Reject impossible method starts before constructing a full parser result.
+				switch window[i] {
+				case 'G', 'P', 'H', 'D', 'O', 'C':
+				default:
+					continue
+				}
 				if v, m, err := d.http.Inspect(payload[i:]); v != VerdictUnknown {
 					if v == VerdictMatched {
 						m.PaddingOffset = i

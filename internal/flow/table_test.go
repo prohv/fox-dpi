@@ -111,3 +111,24 @@ func Benchmark_FlowTable_GetOrCreate_Parallel(b *testing.B) {
 		}
 	})
 }
+
+func TestLastFlowInvalidation(t *testing.T) {
+	table := NewFlowTable()
+	src, dst := netip.MustParseAddr("192.0.2.5"), netip.MustParseAddr("192.0.2.6")
+	key := NewFlowKey(src, 8888, dst, 443, 6)
+	ts := time.Unix(100, 0)
+	get := func() *Flow { return table.GetOrCreate(key, src, 8888, 50, 0, ts) }
+	a := get()
+	if get() != a {
+		t.Fatal("unstable existing flow")
+	}
+	table.DrainAll(nil)
+	b := get()
+	if b == a || b.ClientPackets != 1 {
+		t.Fatal("stale drain entry")
+	}
+	table.EvictExpired(ts.Add(time.Hour), time.Minute, time.Minute, time.Minute)
+	if get() == b || table.Count() != 1 {
+		t.Fatal("stale eviction entry")
+	}
+}

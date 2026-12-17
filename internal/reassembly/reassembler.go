@@ -163,6 +163,9 @@ func (r *StreamReassembler) Push(seq uint32, data []byte) []byte {
 	isFutureGap := int32(seq-r.nextSeq) > 0 && seq-r.nextSeq <= MaxBufferSize
 	isPastGap := int32(r.baseSeq-endSeq) > 0 && r.baseSeq-endSeq <= MaxBufferSize
 	if (isFutureGap || isPastGap) && len(r.pending) < 16 {
+		if len(data) > MaxBufferSize {
+			return nil
+		}
 		copied := make([]byte, len(data))
 		copy(copied, data)
 		r.pending = append(r.pending, segment{seq: seq, data: copied})

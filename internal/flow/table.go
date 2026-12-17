@@ -15,6 +15,7 @@ const NumShards = 64
 type FlowShard struct {
 	mu    sync.RWMutex
 	flows map[FlowKey]*Flow
+	last  *Flow // Most recently accessed entry, guarded by mu.
 }
 
 // FlowTable manages active flows across 64 concurrent shards.
@@ -57,10 +58,15 @@ func (t *FlowTable) LockFlow(key FlowKey, srcIP netip.Addr, srcPort uint16, leng
 
 	shard.mu.Lock()
 
-	flow, exists := shard.flows[key]
-	if !exists {
+	flow := shard.last
+	if flow == nil || flow.Key != key {
+		flow = shard.flows[key]
+		shard.last = flow
+	}
+	if flow == nil {
 		flow = NewFlow(key, srcIP, srcPort, length, tcpFlags, ts)
 		shard.flows[key] = flow
+		shard.last = flow
 		return flow, shard
 	}
 
@@ -76,6 +82,7 @@ func (t *FlowTable) LockFlow(key FlowKey, srcIP netip.Addr, srcPort uint16, leng
 		}
 		flow = NewFlow(key, srcIP, srcPort, length, tcpFlags, ts)
 		shard.flows[key] = flow
+		shard.last = flow
 		return flow, shard
 	}
 
@@ -143,6 +150,9 @@ func (t *FlowTable) EvictExpiredWithCallback(now time.Time, tcpIdle, udpIdle, cl
 		for key, f := range shard.flows {
 			if f.IsExpired(now, tcpIdle, udpIdle, closeGrace) {
 				delete(shard.flows, key)
+				if shard.last == f {
+					shard.last = nil
+				}
 				if f.Reassembler != nil {
 					reassembly.PutReassembler(f.Reassembler)
 					f.Reassembler = nil
@@ -167,6 +177,9 @@ func (t *FlowTable) DrainAll(onEvict func(*Flow)) int {
 		shard.mu.Lock()
 		for key, f := range shard.flows {
 			delete(shard.flows, key)
+			if shard.last == f {
+				shard.last = nil
+			}
 			if f.Reassembler != nil {
 				reassembly.PutReassembler(f.Reassembler)
 				f.Reassembler = nil
