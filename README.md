@@ -3,7 +3,7 @@
 > High-Performance Passive Layer 7 Deep Packet Inspection Engine in Go.
 
 [![Go Version](https://img.shields.io/badge/Go-1.24%2B-00ADD8?style=flat&logo=go)](https://golang.org)
-[![Release](https://img.shields.io/badge/release-v0.1.5-blue.svg)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-v0.1.6-blue.svg)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Zero-Alloc](https://img.shields.io/badge/Hot_Path-Zero--Alloc-brightgreen.svg)]()
 [![Race-Free](https://img.shields.io/badge/Concurrency-100%25_Race--Free-success.svg)]()
@@ -11,6 +11,19 @@
 Fox DPI is a lightweight, line-rate passive Deep Packet Inspection (DPI) engine written in Go. It reconstructs transport flows and inspects unencrypted Layer 7 metadata (TLS SNI hostnames, HTTP request targets, DNS QNames) in sub-microsecond time without terminating TLS sessions, proxying traffic, or installing root CA certificates on endpoints.
 
 ---
+
+## Local investigation
+
+```sh
+foxdpi -i capture -process -o output
+foxdpi -f sample.pcap -timeline -o output
+foxdpi -history -o output -since 1h -limit 100
+foxdpi -history -headless -o output -destination example.org
+```
+
+`-process` includes `-timeline`. Windows uses established TCP socket tables. Linux and macOS need `lsof` on PATH and permission to see connected TCP/UDP sockets. One-second snapshots can miss short connections. Unresolved, shared and remote sockets carry no program claim. PCAP replay cannot use live process identity. Byte counts include framing seen by the sensor.
+
+History scans JSONL and gzip rotations, newest first. Filter with `-program`, `-rule`, `-destination`, `-until` (RFC3339) or `-flow-id` to find an alert and its completed flow. Legacy records have no join ID. Use arrows, Page Up/Down and q in the terminal, or `-headless` for JSONL. Partial reads warn and exit nonzero. History omits request paths and user agents. Protect the original logs.
 
 ## Architecture
 

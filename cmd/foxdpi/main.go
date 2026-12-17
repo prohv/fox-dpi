@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"fox-dpi/internal/history"
 	"net"
 	"net/http"
 	"os"
@@ -24,7 +26,7 @@ import (
 )
 
 // Version is the current release of Fox DPI.
-const Version = "v0.1.5"
+const Version = "v0.1.6"
 
 func main() {
 	pcapFile := flag.String("f", "", "Path to PCAP file for offline analysis")
@@ -41,7 +43,61 @@ func main() {
 
 	process := flag.Bool("process", false, "Correlate live local sockets with programs (implies -timeline)")
 	timeline := flag.Bool("timeline", false, "Add flow IDs and directional counters to events")
+	browse := flag.Bool("history", false, "Read existing JSONL history from -o without capture")
+	var q history.Query
+	flag.StringVar(&q.Process, "program", "", "Exact program name")
+	flag.StringVar(&q.Destination, "destination", "", "Destination IP or host")
+	flag.StringVar(&q.Rule, "rule", "", "Alert rule ID")
+	flag.StringVar(&q.FlowID, "flow-id", "", "Show related events for this exact flow")
+	flag.IntVar(&q.Limit, "limit", 200, "History rows (1..10000)")
+	since := flag.Duration("since", 0, "History lookback, e.g. 1h")
+	until := flag.String("until", "", "End of history range (RFC3339)")
 	flag.Parse()
+	if *browse {
+		if *pcapFile != "" || *ifaceName != "" || *since < 0 {
+			fmt.Fprintln(os.Stderr, "history requires a nonnegative lookback and no capture source")
+			os.Exit(2)
+		}
+		if *until != "" {
+			end, err := time.Parse(time.RFC3339, *until)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			q.Until = end
+		}
+		if *since > 0 {
+			end := q.Until
+			if end.IsZero() {
+				end = time.Now()
+			}
+			q.Since = end.Add(-*since)
+		}
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer cancel()
+		rows, err := history.Read(ctx, *outputDir, q)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if !*headlessFlag && isatty.IsTerminal(os.Stdout.Fd()) && isatty.IsTerminal(os.Stdin.Fd()) {
+			if _, e := tea.NewProgram(tui.History{Rows: rows}, tea.WithAltScreen(), tea.WithContext(ctx)).Run(); e != nil {
+				fmt.Fprintln(os.Stderr, e)
+				os.Exit(1)
+			}
+		} else {
+			enc := json.NewEncoder(os.Stdout)
+			for _, row := range rows {
+				if e := enc.Encode(row); e != nil {
+					fmt.Fprintln(os.Stderr, e)
+					os.Exit(1)
+				}
+			}
+		}
+		if err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if *process && *pcapFile != "" {
 		fmt.Fprintln(os.Stderr, "-process requires live capture")
 		os.Exit(2)

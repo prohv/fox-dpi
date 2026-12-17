@@ -3,7 +3,7 @@
 
 $ErrorActionPreference = "Stop"
 
-$Version = "v0.1.5"
+$Version = "v0.1.6"
 $DistDir = Join-Path $PSScriptRoot "..\dist"
 $RepoRoot = Join-Path $PSScriptRoot ".."
 

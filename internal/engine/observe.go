@@ -47,6 +47,9 @@ func eventDetails(f *flow.Flow) map[string]string {
 	d := f.L7Metadata.DetailsMap()
 	if o := f.Observation; o != nil {
 		d["flow_id"] = o.ID
+		if f.L7Metadata.Host != "" {
+			d["observed_host"] = f.L7Metadata.Host
+		}
 		d["first_seen"] = f.FirstSeen.UTC().Format(time.RFC3339Nano)
 		d["src_bytes"] = strconv.FormatUint(f.ClientBytes, 10)
 		d["dst_bytes"] = strconv.FormatUint(f.ServerBytes, 10)
