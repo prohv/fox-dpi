@@ -27,6 +27,7 @@ const (
 
 // Flow maintains connection metrics and lifecycle state for a bidirectional conversation.
 type Flow struct {
+	Observation   *Observation
 	Key           FlowKey
 	InitiatorIP   netip.Addr
 	InitiatorPort uint16
@@ -160,3 +161,10 @@ func (f *Flow) ResponderPort() uint16 {
 	return f.Key.LowPort
 }
 
+// Observation contains optional immutable enrichment. Replace it on updates.
+type Observation struct {
+	ID, Name, Status string
+	PID              int
+	At               time.Time
+	LocalFirst       bool
+}

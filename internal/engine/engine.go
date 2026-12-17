@@ -12,6 +12,7 @@ import (
 
 	"fox-dpi/internal/capture"
 	"fox-dpi/internal/flow"
+	"fox-dpi/internal/owner"
 	"fox-dpi/internal/protocol"
 	"fox-dpi/internal/reassembly"
 	"fox-dpi/internal/sink"
@@ -44,6 +45,9 @@ type Engine struct {
 	secConfig    SecurityConfig
 	sink         sink.Sink
 	prom         promStats
+	session      string
+	nextID       uint64
+	owners       *owner.Cache
 
 	totalPackets uint64
 	totalBytes   uint64
@@ -100,7 +104,11 @@ func (e *Engine) ProcessFrame(data []byte, ts time.Time) (*flow.Flow, error) {
 	}
 
 	key := flow.NewFlowKey(pkt.SrcIP, pkt.SrcPort, pkt.DstIP, pkt.DstPort, pkt.Proto)
-	f := e.table.GetOrCreateWithEvict(key, pkt.SrcIP, pkt.SrcPort, pkt.Length, pkt.TCPFlags, ts, e.emitFlowEvent)
+	f, shard := e.table.LockFlow(key, pkt.SrcIP, pkt.SrcPort, pkt.Length, pkt.TCPFlags, ts, e.emitFlowEvent)
+	defer shard.Unlock()
+	if e.session != "" {
+		e.observe(f)
+	}
 
 	// MITRE T1205: Illegal TCP flag combinations (SYN+FIN or SYN+RST)
 	if pkt.Proto == 6 && !f.AlertEmitted && (pkt.TCPFlags&capture.FlagSYN) != 0 && (pkt.TCPFlags&(capture.FlagFIN|capture.FlagRST)) != 0 {
@@ -205,7 +213,7 @@ func (e *Engine) emitAlert(f *flow.Flow, rule, severity, msg string) {
 		DstPort:   f.ResponderPort(),
 		Protocol:  protoStr,
 		Message:   msg,
-		Details:   f.L7Metadata.DetailsMap(),
+		Details:   eventDetails(f),
 	})
 }
 
@@ -402,7 +410,7 @@ func (e *Engine) emitFlowEvent(f *flow.Flow) {
 		Bytes:       f.ClientBytes + f.ServerBytes,
 		DurationMs:  durMs,
 		HandshakeMs: f.HandshakeRTT.Milliseconds(),
-		Details:     f.L7Metadata.DetailsMap(),
+		Details:     eventDetails(f),
 	}
 	if f.SynAckSeen {
 		e.prom.recordHandshakeRTT(f.HandshakeRTT)
@@ -413,9 +421,9 @@ func (e *Engine) emitFlowEvent(f *flow.Flow) {
 // Run ingests packets sequentially from a source until EOF or context cancellation.
 func (e *Engine) Run(ctx context.Context, src capture.PacketSource) error {
 	evictCtx, cancelEvict := context.WithCancel(ctx)
-	defer cancelEvict()
-
-	go e.worker.Start(evictCtx)
+	done := make(chan struct{})
+	go func() { defer close(done); e.worker.Start(evictCtx) }()
+	defer func() { cancelEvict(); <-done }()
 
 	for {
 		select {
@@ -496,7 +504,7 @@ func (e *Engine) ActiveFlows(max int) []sink.FlowEvent {
 			Bytes:       f.ClientBytes + f.ServerBytes,
 			DurationMs:  durMs,
 			HandshakeMs: f.HandshakeRTT.Milliseconds(),
-			Details:     f.L7Metadata.DetailsMap(),
+			Details:     eventDetails(f),
 		}
 	}
 	sort.Slice(events, func(i, j int) bool {
@@ -523,4 +531,3 @@ func isCleartextNonTLSBanner(stream []byte) bool {
 	}
 	return true
 }
-

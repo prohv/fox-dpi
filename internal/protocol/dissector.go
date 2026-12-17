@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"errors"
+	"maps"
 	"strconv"
 )
 
@@ -69,7 +70,7 @@ func (m Metadata) Detail(key string) string {
 // DetailsMap constructs a map representation for asynchronous sink telemetry.
 func (m Metadata) DetailsMap() map[string]string {
 	if m.Details != nil {
-		return m.Details
+		return maps.Clone(m.Details)
 	}
 	d := make(map[string]string)
 	if m.Method != "" {

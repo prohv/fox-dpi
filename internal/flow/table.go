@@ -42,17 +42,26 @@ func (t *FlowTable) GetOrCreate(key FlowKey, srcIP netip.Addr, srcPort uint16, l
 // GetOrCreateWithEvict finds the existing flow or initializes a new record.
 // If an existing flow is closing and a new SYN arrives (rapid port reuse), the old flow is flushed via onEvict and a fresh flow epoch begins.
 func (t *FlowTable) GetOrCreateWithEvict(key FlowKey, srcIP netip.Addr, srcPort uint16, length int, tcpFlags uint8, ts time.Time, onEvict func(*Flow)) *Flow {
+	f, shard := t.LockFlow(key, srcIP, srcPort, length, tcpFlags, ts, onEvict)
+	shard.Unlock()
+	return f
+}
+
+// Unlock releases the lock held the shard across packet processing so a concurrent snapshot or
+// eviction cannot observe half-written metadata or recycle a live buffer.
+func (s *FlowShard) Unlock() { s.mu.Unlock() }
+
+func (t *FlowTable) LockFlow(key FlowKey, srcIP netip.Addr, srcPort uint16, length int, tcpFlags uint8, ts time.Time, onEvict func(*Flow)) (*Flow, *FlowShard) {
 	idx := t.shardIndex(key)
 	shard := &t.shards[idx]
 
 	shard.mu.Lock()
-	defer shard.mu.Unlock()
 
 	flow, exists := shard.flows[key]
 	if !exists {
 		flow = NewFlow(key, srcIP, srcPort, length, tcpFlags, ts)
 		shard.flows[key] = flow
-		return flow
+		return flow, shard
 	}
 
 	// RFC 793/9293 Rapid port reuse epoch detection:
@@ -67,11 +76,11 @@ func (t *FlowTable) GetOrCreateWithEvict(key FlowKey, srcIP netip.Addr, srcPort 
 		}
 		flow = NewFlow(key, srcIP, srcPort, length, tcpFlags, ts)
 		shard.flows[key] = flow
-		return flow
+		return flow, shard
 	}
 
 	flow.Update(srcIP, srcPort, length, tcpFlags, ts)
-	return flow
+	return flow, shard
 }
 
 // Get looks up a flow under read lock.
@@ -96,7 +105,9 @@ func (t *FlowTable) SnapshotActiveFlows(max int) []*Flow {
 		shard := &t.shards[i]
 		shard.mu.RLock()
 		for _, f := range shard.flows {
-			out = append(out, f)
+			snapshot := *f
+			snapshot.Reassembler = nil
+			out = append(out, &snapshot)
 			if len(out) >= max {
 				break
 			}
@@ -169,4 +180,3 @@ func (t *FlowTable) DrainAll(onEvict func(*Flow)) int {
 	}
 	return drained
 }
-

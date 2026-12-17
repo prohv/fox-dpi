@@ -15,6 +15,7 @@ import (
 	"fox-dpi/internal/capture"
 	"fox-dpi/internal/engine"
 	"fox-dpi/internal/flow"
+	"fox-dpi/internal/owner"
 	"fox-dpi/internal/sink"
 	"fox-dpi/internal/tui"
 
@@ -38,7 +39,13 @@ func main() {
 	listIfaces := flag.Bool("list", false, "List available network interfaces and exit")
 	versionFlag := flag.Bool("version", false, "Print foxdpi version and exit")
 
+	process := flag.Bool("process", false, "Correlate live local sockets with programs (implies -timeline)")
+	timeline := flag.Bool("timeline", false, "Add flow IDs and directional counters to events")
 	flag.Parse()
+	if *process && *pcapFile != "" {
+		fmt.Fprintln(os.Stderr, "-process requires live capture")
+		os.Exit(2)
+	}
 
 	if *versionFlag {
 		fmt.Printf("foxdpi %s\n", Version)
@@ -132,7 +139,10 @@ func main() {
 		if s.LinkType() == 101 || s.LinkType() == 228 { // LinkTypeRaw or LinkTypeIPv4
 			linkName = "Raw IPv4"
 		}
-		if namer, ok := s.(interface{ InterfaceName() string; IP() net.IP }); ok {
+		if namer, ok := s.(interface {
+			InterfaceName() string
+			IP() net.IP
+		}); ok {
 			captureDesc = fmt.Sprintf("Live Capture on %s (%s) [Data Link: %s]", namer.InterfaceName(), namer.IP(), linkName)
 		} else {
 			captureDesc = fmt.Sprintf("Live Capture on %s [Data Link: %s]", *ifaceName, linkName)
@@ -169,6 +179,11 @@ func main() {
 	// Cooperative Signal Handling for Graceful Shutdown
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *process {
+		eng.EnableTimeline(owner.Start(ctx))
+	} else if *timeline {
+		eng.EnableTimeline(nil)
+	}
 
 	// Interrupt blocking socket read immediately upon Ctrl+C for responsive teardown
 	go func() {
