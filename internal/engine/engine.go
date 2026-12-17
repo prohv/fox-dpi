@@ -40,6 +40,7 @@ type Engine struct {
 	table        *flow.FlowTable
 	decapsulator *capture.Decapsulator
 	dispatcher   *protocol.Dispatcher
+	quic         *protocol.QUICInspector
 	worker       *flow.EvictionWorker
 	evictConfig  flow.EvictionConfig
 	secConfig    SecurityConfig
@@ -119,8 +120,20 @@ func (e *Engine) ProcessFrame(data []byte, ts time.Time) (*flow.Flow, error) {
 	// L7 Inspection Pipeline
 	if len(pkt.Payload) > 0 && !f.L7Bypass {
 		if pkt.Proto == 17 { // UDP (e.g. DNS, QUIC)
-			// Fast-path: UDP port 443 with QUIC fixed bit (0x40) is QUIC/HTTP/3, not DNS
-			if (pkt.DstPort == 443 || pkt.SrcPort == 443) && len(pkt.Payload) > 0 && (pkt.Payload[0]&0x40 != 0) {
+			if e.quic != nil {
+				if m, ok := e.quic.Inspect(pkt.Payload, ts, f.Observation.ID); ok {
+					if f.L7Metadata.Protocol != "QUIC" {
+						e.prom.recordL7("QUIC")
+					}
+					f.SetL7Metadata(m)
+					f.L7ProbeCount++
+					f.L7Bypass = m.Details["ja4"] != "" || f.L7ProbeCount >= 4
+					return f, nil
+				}
+				if f.L7Metadata.Protocol == "QUIC" {
+					return f, nil
+				}
+			} else if (pkt.DstPort == 443 || pkt.SrcPort == 443) && len(pkt.Payload) > 0 && (pkt.Payload[0]&0x40 != 0) {
 				f.L7Identified = true
 				f.L7Bypass = true
 				f.SetL7Metadata(protocol.Metadata{
@@ -530,4 +543,13 @@ func isCleartextNonTLSBanner(stream []byte) bool {
 		}
 	}
 	return true
+}
+
+// EnableFingerprints switches from the legacy UDP heuristic to long-header inspection.
+func (e *Engine) EnableFingerprints() {
+	if e.session == "" {
+		e.EnableTimeline(nil)
+	}
+	e.quic = new(protocol.QUICInspector)
+	e.dispatcher.EnableFingerprints()
 }

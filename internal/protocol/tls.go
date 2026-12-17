@@ -5,7 +5,7 @@ import (
 )
 
 // TLSDissector parses unencrypted TLS ClientHello handshakes to extract SNI hostnames.
-type TLSDissector struct{}
+type TLSDissector struct{ Fingerprint bool }
 
 func NewTLSDissector() *TLSDissector {
 	return &TLSDissector{}
@@ -61,6 +61,20 @@ func (d *TLSDissector) Inspect(payload []byte) (Verdict, Metadata, error) {
 		}, nil
 	}
 
+	if d.Fingerprint {
+		hello := joinHello(payload)
+		if hello == nil {
+			return VerdictNeedMoreData, Metadata{}, nil
+		}
+		if m, ok := clientMetadata(hello, 't'); ok {
+			return VerdictMatched, m, nil
+		}
+		return VerdictUnknown, Metadata{}, ErrMalformedData
+	}
+	if recordLen < 6 {
+		return VerdictUnknown, Metadata{}, ErrMalformedData
+	}
+	payload = payload[:5+recordLen]
 	clientVerMajor := payload[9]
 	clientVerMinor := payload[10]
 

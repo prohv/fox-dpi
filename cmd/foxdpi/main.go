@@ -52,6 +52,7 @@ func main() {
 	flag.IntVar(&q.Limit, "limit", 200, "History rows (1..10000)")
 	since := flag.Duration("since", 0, "History lookback, e.g. 1h")
 	until := flag.String("until", "", "End of history range (RFC3339)")
+	fingerprints := flag.Bool("fingerprints", false, "Validate QUIC headers and fingerprint complete TLS and QUIC ClientHello messages")
 	flag.Parse()
 	if *browse {
 		if *pcapFile != "" || *ifaceName != "" || *since < 0 {
@@ -241,6 +242,9 @@ func main() {
 		eng.EnableTimeline(nil)
 	}
 
+	if *fingerprints {
+		eng.EnableFingerprints()
+	}
 	// Interrupt blocking socket read immediately upon Ctrl+C for responsive teardown
 	go func() {
 		<-ctx.Done()

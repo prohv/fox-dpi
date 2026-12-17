@@ -21,6 +21,8 @@ func NewDispatcher() *Dispatcher {
 	}
 }
 
+func (d *Dispatcher) EnableFingerprints() { d.tls.Fingerprint = true }
+
 // Dispatch routes the payload to the matching dissector based on transport protocol and magic bytes.
 func (d *Dispatcher) Dispatch(payload []byte, proto uint8) (Verdict, Metadata, error) {
 	if len(payload) == 0 {
