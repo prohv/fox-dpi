@@ -13,7 +13,7 @@ import (
 )
 
 func Test_Engine_L7_DeepInspection_E2E(t *testing.T) {
-	pcapPath := filepath.Join("testdata", "l7_traffic.pcap")
+	pcapPath := filepath.Join(fixtureDir, "l7_traffic.pcap")
 	if err := GenerateL7TrafficPCAP(pcapPath); err != nil {
 		t.Fatalf("failed to generate l7 pcap: %v", err)
 	}
@@ -98,7 +98,7 @@ func Test_Engine_L7_DeepInspection_E2E(t *testing.T) {
 }
 
 func Benchmark_Engine_L7_DeepInspection(b *testing.B) {
-	pcapPath := filepath.Join("testdata", "l7_traffic.pcap")
+	pcapPath := filepath.Join(fixtureDir, "l7_traffic.pcap")
 	_ = GenerateL7TrafficPCAP(pcapPath)
 
 	src, err := capture.OpenOffline(pcapPath)

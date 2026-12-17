@@ -13,18 +13,25 @@ import (
 	"fox-dpi/internal/flow"
 )
 
+var fixtureDir string
+
 func TestMain(m *testing.M) {
-	pcapPath := filepath.Join("testdata", "sample.pcap")
+	var err error
+	fixtureDir, err = os.MkdirTemp("", "foxdpi-replay-*")
+	if err != nil {
+		panic(err)
+	}
+	pcapPath := filepath.Join(fixtureDir, "sample.pcap")
 	if err := GenerateSamplePCAP(pcapPath); err != nil {
 		panic(err)
 	}
 	code := m.Run()
-	_ = os.RemoveAll("testdata")
+	_ = os.RemoveAll(fixtureDir)
 	os.Exit(code)
 }
 
 func Test_Engine_PCAP_Replay_E2E(t *testing.T) {
-	pcapPath := filepath.Join("testdata", "sample.pcap")
+	pcapPath := filepath.Join(fixtureDir, "sample.pcap")
 	src, err := capture.OpenOffline(pcapPath)
 	if err != nil {
 		t.Fatalf("failed to open offline pcap: %v", err)
@@ -112,7 +119,7 @@ func Test_Engine_PCAP_Replay_E2E(t *testing.T) {
 }
 
 func Benchmark_Engine_PCAP_Replay(b *testing.B) {
-	pcapPath := filepath.Join("testdata", "sample.pcap")
+	pcapPath := filepath.Join(fixtureDir, "sample.pcap")
 	src, err := capture.OpenOffline(pcapPath)
 	if err != nil {
 		b.Fatalf("failed to open offline pcap: %v", err)
