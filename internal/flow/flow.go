@@ -132,11 +132,8 @@ func (f *Flow) SetL7Metadata(meta protocol.Metadata) {
 			reassembly.PutReassembler(f.Reassembler)
 			f.Reassembler = nil
 		}
-	} else if meta.Protocol == "HTTP" {
-		if f.Reassembler != nil {
-			reassembly.PutReassembler(f.Reassembler)
-			f.Reassembler = reassembly.GetReassembler(0)
-		}
+	} else if meta.Protocol == "HTTP" && f.Reassembler != nil {
+		f.Reassembler.Restart(0)
 	}
 }
 

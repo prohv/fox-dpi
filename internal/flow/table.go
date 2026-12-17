@@ -26,7 +26,7 @@ type FlowTable struct {
 func NewFlowTable() *FlowTable {
 	table := &FlowTable{}
 	for i := 0; i < NumShards; i++ {
-		table.shards[i].flows = make(map[FlowKey]*Flow, 1024)
+		table.shards[i].flows = make(map[FlowKey]*Flow, 16)
 	}
 	return table
 }

@@ -49,6 +49,12 @@ func NewStreamReassembler(baseSeq uint32) *StreamReassembler {
 // GetReassembler borrows a clean reassembler from the memory pool.
 func GetReassembler(baseSeq uint32) *StreamReassembler {
 	r := reassemblerPool.Get().(*StreamReassembler)
+	r.Restart(baseSeq)
+	return r
+}
+
+// Restart reuses an owned buffer for the next HTTP request without a pool round trip.
+func (r *StreamReassembler) Restart(baseSeq uint32) {
 	r.baseSeq = baseSeq
 	r.nextSeq = baseSeq
 	r.head = HeadroomOffset
@@ -59,8 +65,8 @@ func GetReassembler(baseSeq uint32) *StreamReassembler {
 		r.rawBuffer = make([]byte, TotalCapacity)
 	}
 	r.buffer = r.rawBuffer[r.head:r.tail]
+	clear(r.pending)
 	r.pending = r.pending[:0]
-	return r
 }
 
 // PutReassembler returns a reassembler to the pool for reuse.
@@ -69,6 +75,7 @@ func PutReassembler(r *StreamReassembler) {
 		return
 	}
 	r.disabled = true
+	clear(r.pending)
 	r.pending = r.pending[:0]
 	reassemblerPool.Put(r)
 }
